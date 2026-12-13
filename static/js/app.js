@@ -52,7 +52,18 @@
   function closeModal() { $("modal-backdrop").classList.add("hidden"); }
   $("modal-close").onclick = closeModal;
 
+  let pendingMfaChallenge = null;
+  function resetLoginSteps() {
+    pendingMfaChallenge = null;
+    $("login-form")?.classList.remove("hidden");
+    $("mfa-form")?.classList.add("hidden");
+    $("login-error")?.classList.add("hidden");
+    $("mfa-error")?.classList.add("hidden");
+    if ($("mfa-code")) $("mfa-code").value = "";
+  }
   function showLogin() {
+    state.authenticated = false;
+    resetLoginSteps();
     $("app-shell").classList.add("hidden");
     $("login-view").classList.remove("hidden");
     if (state.metricsWs) state.metricsWs.close();
@@ -61,28 +72,75 @@
     const st = await fetch("/api/auth/status", { credentials: "same-origin" }).then((r) => r.json());
     if (!st.configured) $("login-unconfigured").classList.remove("hidden");
     if (st.authenticated) {
+      state.authenticated = true;
       state.csrfToken = st.csrf_token;
       $("sidebar-user").textContent = st.username;
       $("login-view").classList.add("hidden");
       $("app-shell").classList.remove("hidden");
+      if (location.hash === "#login") history.replaceState(null, "", "#tools");
       await initApp();
     } else showLogin();
   }
+  // Step 1: Username + Password ONLY
   $("login-form").onsubmit = async (e) => {
     e.preventDefault(); $("login-error").classList.add("hidden");
+    if (state.authenticated) {
+      $("login-view").classList.add("hidden"); $("app-shell").classList.remove("hidden");
+      return;
+    }
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value, totp: $("login-totp").value.trim() }),
+        body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.already_authenticated) {
+        return checkAuth();
+      }
       if (!res.ok) throw new Error(data.detail || "Gagal masuk");
+
+      // If account has 2FA enabled -> show Step 2 MFA prompt!
+      if (data.mfa_required && data.challenge_token) {
+        pendingMfaChallenge = data.challenge_token;
+        $("mfa-user-label").textContent = data.username || $("login-user").value.trim();
+        $("login-form").classList.add("hidden");
+        $("mfa-form").classList.remove("hidden");
+        $("mfa-code").value = "";
+        $("mfa-code").focus();
+        return;
+      }
+
+      // No 2FA -> straight to Dashboard!
+      state.authenticated = true;
       state.csrfToken = data.csrf_token; $("sidebar-user").textContent = data.username;
+      $("login-pass").value = "";
       $("login-view").classList.add("hidden"); $("app-shell").classList.remove("hidden");
       await initApp();
     } catch (err) { $("login-error").textContent = err.message; $("login-error").classList.remove("hidden"); }
   };
+  // Step 2: 2FA TOTP / Recovery Code verification
+  if ($("mfa-form")) {
+    $("mfa-form").onsubmit = async (e) => {
+      e.preventDefault(); $("mfa-error").classList.add("hidden");
+      try {
+        const res = await fetch("/api/auth/verify-2fa", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge_token: pendingMfaChallenge, code: $("mfa-code").value.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Kode 2FA tidak valid");
+        state.authenticated = true;
+        state.csrfToken = data.csrf_token; $("sidebar-user").textContent = data.username;
+        $("login-pass").value = ""; resetLoginSteps();
+        $("login-view").classList.add("hidden"); $("app-shell").classList.remove("hidden");
+        if (data.used_recovery) toast("Login berhasil menggunakan Recovery Code (1x pakai)");
+        await initApp();
+      } catch (err) { $("mfa-error").textContent = err.message; $("mfa-error").classList.remove("hidden"); }
+    };
+  }
+  if ($("btn-mfa-back")) $("btn-mfa-back").onclick = () => { resetLoginSteps(); $("login-pass").focus(); };
   if ($("btn-toggle-pass")) {
     $("btn-toggle-pass").onclick = () => {
       const inp = $("login-pass");

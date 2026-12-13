@@ -52,10 +52,20 @@ struct FailRecord {
     locked_until: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct MfaChallenge {
+    pub username: String,
+    pub ip: String,
+    pub user_agent: String,
+    pub expires_at: u64,
+}
+
 pub struct SecurityState {
     /// Keyed by SHA-256(raw_cookie_token) so plaintext session tokens are NEVER persisted on disk.
     sessions: Mutex<HashMap<String, SessionInfo>>,
     fails: Mutex<HashMap<String, FailRecord>>,
+    /// Short-lived (5 min) single-use MFA challenges keyed by SHA-256(raw_challenge_token).
+    mfa_challenges: Mutex<HashMap<String, MfaChallenge>>,
 }
 
 impl SecurityState {
@@ -67,6 +77,7 @@ impl SecurityState {
         Self {
             sessions: Mutex::new(loaded),
             fails: Mutex::new(HashMap::new()),
+            mfa_challenges: Mutex::new(HashMap::new()),
         }
     }
 
@@ -214,6 +225,47 @@ impl SecurityState {
             map.remove(&token_hash);
             self.persist_sessions(&map);
         }
+    }
+
+    /// Creates a short-lived (5 minute) MFA challenge after valid username+password verification.
+    pub fn create_mfa_challenge(&self, username: &str, ip: &str, user_agent: &str) -> String {
+        let raw = rand_token(32);
+        let hash = sha256_hex(&raw);
+        let now = now_secs();
+        let mut map = self.mfa_challenges.lock().unwrap();
+        map.retain(|_, c| c.expires_at > now);
+        map.insert(
+            hash,
+            MfaChallenge {
+                username: username.to_string(),
+                ip: ip.to_string(),
+                user_agent: user_agent.to_string(),
+                expires_at: now + 300,
+            },
+        );
+        raw
+    }
+
+    pub fn peek_mfa_challenge(&self, raw_challenge: &str) -> Option<MfaChallenge> {
+        if raw_challenge.is_empty() {
+            return None;
+        }
+        let now = now_secs();
+        let hash = sha256_hex(raw_challenge);
+        let mut map = self.mfa_challenges.lock().unwrap();
+        map.retain(|_, c| c.expires_at > now);
+        map.get(&hash).cloned()
+    }
+
+    pub fn consume_mfa_challenge(&self, raw_challenge: &str) -> Option<MfaChallenge> {
+        if raw_challenge.is_empty() {
+            return None;
+        }
+        let now = now_secs();
+        let hash = sha256_hex(raw_challenge);
+        let mut map = self.mfa_challenges.lock().unwrap();
+        map.retain(|_, c| c.expires_at > now);
+        map.remove(&hash)
     }
 }
 

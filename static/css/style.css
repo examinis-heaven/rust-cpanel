@@ -516,14 +516,16 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace
   .sidebar.collapsed .brand-text,
   .sidebar.collapsed .nav-label,
   .sidebar.collapsed .side-user-wrap { display: none; }
-  .sidebar.collapsed .brand { justify-content: center; }
-  .sidebar.collapsed .side-nav .nav-btn { justify-content: center; padding: 9px 0; }
+  .sidebar.collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
+  .sidebar.collapsed .side-nav { align-items: center; }
+  .sidebar.collapsed .side-nav .nav-btn { justify-content: center; padding: 0; width: 42px; height: 42px; margin: 0 auto; }
   .sidebar.collapsed .side-footer { flex-direction: column; gap: 8px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 16.5px; font-weight: 700; padding: 4px 8px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 12px; color: #fff; }
-  .side-nav { display: flex; flex-direction: column; gap: 3px; flex: 1; overflow-y: auto; }
+  .side-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; overflow-y: auto; }
   .side-nav .nav-btn {
-    justify-content: flex-start; border: none; background: transparent; color: #b6c2db;
-    padding: 9px 12px; min-height: 38px; border-radius: 6px; font-size: 13.5px; gap: 10px;
+    display: flex; align-items: center; justify-content: flex-start; width: 100%;
+    border: none; background: transparent; color: #b6c2db; text-decoration: none; cursor: pointer;
+    padding: 9px 12px; min-height: 40px; border-radius: 6px; font-size: 13.5px; gap: 10px;
   }
   .side-nav .nav-btn:hover { background: rgba(255,255,255,0.06); color: #fff; }
   .side-nav .nav-btn.active { background: rgba(255,108,44,0.14); color: #fff; font-weight: 600; }

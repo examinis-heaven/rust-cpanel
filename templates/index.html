@@ -6,7 +6,7 @@
   <title>cPanel — Rust Server Administrator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/xterm.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261214d" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214e" />
 </head>
 <body>
   <div id="toast-container"></div>
@@ -45,12 +45,24 @@
             <button type="button" id="btn-toggle-pass" class="btn small" title="Tampilkan / sembunyikan password" style="flex-shrink:0">👁</button>
           </div>
         </label>
-        <label>2FA TOTP / Recovery Code <span class="muted">(opsional jika 2FA aktif)</span>
-          <input type="text" id="login-totp" autocomplete="one-time-code" maxlength="12" placeholder="123456 atau XXXX-XXXX" />
-        </label>
         <div id="login-error" class="alert error hidden"></div>
         <button type="submit" class="btn primary full-width">Masuk ke cPanel</button>
-        <p class="muted small-text" style="text-align:center;margin-top:12px">PBKDF2-SHA256 • Hashed Sessions • CSRF &amp; Backoff Protected</p>
+        <p class="muted small-text" style="text-align:center;margin-top:12px">PBKDF2-SHA256 • Hashed Sessions • 2-Step MFA</p>
+      </form>
+
+      <!-- STEP 2: 2FA Verification (only shown when account has 2FA enabled) -->
+      <form id="mfa-form" class="hidden">
+        <div class="alert warn" style="margin-bottom:14px">
+          Verifikasi 2-Langkah untuk <b id="mfa-user-label">admin</b>. Masukkan kode 6 digit dari aplikasi Authenticator atau salah satu Recovery Code Anda.
+        </div>
+        <label>Kode 2FA TOTP / Recovery Code
+          <input type="text" id="mfa-code" autocomplete="one-time-code" maxlength="12" placeholder="123456 atau XXXX-XXXX" required />
+        </label>
+        <div id="mfa-error" class="alert error hidden"></div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button type="button" id="btn-mfa-back" class="btn">← Kembali</button>
+          <button type="submit" class="btn primary" style="flex:1">Verifikasi &amp; Masuk</button>
+        </div>
       </form>
     </div>
   </main>
@@ -1096,6 +1108,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214d"></script>
+  <script src="/static/js/app.js?v=20261214e"></script>
 </body>
 </html>

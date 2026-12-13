@@ -23,6 +23,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/auth/status", get(api_auth_status))
         .route("/api/auth/login", post(api_login))
+        .route("/api/auth/verify-2fa", post(api_verify_2fa))
         .route("/api/auth/logout", post(api_logout))
         .route("/api/account/info", get(api_account_info))
         .route("/api/account/password", post(api_account_password))
@@ -51,8 +52,6 @@ async fn api_auth_status(
 struct LoginReq {
     username: String,
     password: String,
-    #[serde(default)]
-    totp: String,
 }
 
 async fn api_login(
@@ -61,6 +60,20 @@ async fn api_login(
     headers: HeaderMap,
     Json(body): Json<LoginReq>,
 ) -> Response {
+    // Guard: if already logged in, block re-login until logged out!
+    let cfg = load_config();
+    let existing_tok = extract_cookie(&headers, SESSION_COOKIE);
+    if st.sec.get_session(&existing_tok, cfg.session_timeout_minutes).is_some() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "detail": "Anda sudah login. Silakan logout terlebih dahulu untuk mengganti akun.",
+                "already_authenticated": true
+            })),
+        )
+            .into_response();
+    }
+
     let ip = real_client_ip(&headers, addr);
     let ua = headers
         .get(header::USER_AGENT)
@@ -85,7 +98,7 @@ async fn api_login(
             .into_response();
     }
 
-    let mut users = load_users();
+    let users = load_users();
     let pass_ok = match users.get(uname) {
         Some(u) => verify_password(&body.password, &u.password_hash),
         None => {
@@ -104,41 +117,109 @@ async fn api_login(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"detail": msg}))).into_response();
     }
 
-    // 2FA TOTP (with replay protection) OR One-Time Recovery Code
-    let mut users_dirty = false;
-    let mut used_recovery = false;
-    if let Some(u) = users.get_mut(uname) {
-        if !u.totp_secret.is_empty() {
-            let code = body.totp.trim();
-            if let Some(step) = verify_totp_step(&u.totp_secret, code, u.last_totp_step) {
-                u.last_totp_step = step;
-                users_dirty = true;
-            } else if consume_recovery_code(&mut u.recovery_codes, code) {
-                used_recovery = true;
-                users_dirty = true;
-            } else {
-                let lock = st.sec.record_fail(&rate_key);
-                audit_log("login_failed_2fa", uname, &ip, "Invalid/replayed TOTP or recovery code");
-                let msg = if lock > 0 {
-                    format!("Kode 2FA / Recovery tidak valid (terkunci {} detik)", lock)
-                } else {
-                    "Kode 2FA TOTP atau Recovery Code tidak valid".into()
-                };
-                return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"detail": msg}))).into_response();
-            }
-        }
-    }
-    if users_dirty {
-        let _ = save_users(&users);
+    // Credentials are valid! Now check if this user has 2FA enabled:
+    let has_2fa = users
+        .get(uname)
+        .map(|u| !u.totp_secret.is_empty())
+        .unwrap_or(false);
+
+    if has_2fa {
+        // Step 2 required: issue a 5-min single-use MFA challenge token (NO session cookie yet!)
+        let challenge_token = st.sec.create_mfa_challenge(uname, &ip, ua);
+        return Json(serde_json::json!({
+            "ok": false,
+            "mfa_required": true,
+            "username": uname,
+            "challenge_token": challenge_token,
+        }))
+        .into_response();
     }
 
+    // No 2FA enabled -> issue session immediately and go straight to dashboard!
     st.sec.clear_fail(&rate_key);
     let (token, csrf) = st.sec.create_session(uname, &ip, ua);
+    audit_log("login_success", uname, &ip, ua);
+    let secure_flag = if is_https_request(&headers) { "; Secure" } else { "" };
+    let cookie = format!(
+        "{}={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{}",
+        SESSION_COOKIE, token, secure_flag
+    );
+    (
+        [(header::SET_COOKIE, cookie)],
+        Json(serde_json::json!({
+            "ok": true,
+            "mfa_required": false,
+            "username": uname,
+            "csrf_token": csrf,
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct Verify2faReq {
+    challenge_token: String,
+    code: String,
+}
+
+async fn api_verify_2fa(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Verify2faReq>,
+) -> Response {
+    let ip = real_client_ip(&headers, addr);
+    let Some(ch) = st.sec.peek_mfa_challenge(&body.challenge_token) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"detail": "Sesi verifikasi 2FA kadaluarsa. Silakan login ulang."})),
+        )
+            .into_response();
+    };
+    let rate_key = format!("2fa|{}|{}", ip, ch.username.to_lowercase());
+    if let Err(wait) = st.sec.check_rate_limit(&rate_key) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, wait.to_string())],
+            Json(serde_json::json!({"detail": format!("Terlalu banyak percobaan 2FA. Coba lagi dalam {} detik.", wait)})),
+        )
+            .into_response();
+    }
+
+    let mut users = load_users();
+    let Some(u) = users.get_mut(&ch.username) else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"detail": "Akun tidak ditemukan"}))).into_response();
+    };
+
+    let code = body.code.trim();
+    let mut used_recovery = false;
+    if let Some(step) = verify_totp_step(&u.totp_secret, code, u.last_totp_step) {
+        u.last_totp_step = step;
+    } else if consume_recovery_code(&mut u.recovery_codes, code) {
+        used_recovery = true;
+    } else {
+        let lock = st.sec.record_fail(&rate_key);
+        audit_log("login_failed_2fa", &ch.username, &ip, "Invalid/replayed TOTP or recovery code");
+        let msg = if lock > 0 {
+            format!("Kode 2FA / Recovery tidak valid (terkunci {} detik)", lock)
+        } else {
+            "Kode 2FA TOTP atau Recovery Code tidak valid".into()
+        };
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"detail": msg}))).into_response();
+    }
+
+    // Valid 2FA! Consume single-use challenge, persist replay step / burned recovery code, issue session
+    let _ = st.sec.consume_mfa_challenge(&body.challenge_token);
+    let _ = save_users(&users);
+    st.sec.clear_fail(&rate_key);
+    st.sec.clear_fail(&format!("{}|{}", ip, ch.username.to_lowercase()));
+
+    let (token, csrf) = st.sec.create_session(&ch.username, &ip, &ch.user_agent);
     audit_log(
-        if used_recovery { "login_recovery_code" } else { "login_success" },
-        uname,
+        if used_recovery { "login_recovery_code" } else { "login_success_2fa" },
+        &ch.username,
         &ip,
-        ua,
+        &ch.user_agent,
     );
     let secure_flag = if is_https_request(&headers) { "; Secure" } else { "" };
     let cookie = format!(
@@ -149,7 +230,7 @@ async fn api_login(
         [(header::SET_COOKIE, cookie)],
         Json(serde_json::json!({
             "ok": true,
-            "username": uname,
+            "username": ch.username,
             "csrf_token": csrf,
             "used_recovery": used_recovery,
         })),
