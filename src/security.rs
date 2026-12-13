@@ -4,7 +4,7 @@ use pbkdf2::pbkdf2_hmac;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -15,21 +15,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::config::{audit_path, data_dir, users_path};
 
 const PBKDF2_ITERS: u32 = 200_000;
-const MAX_FAILS: u32 = 5;
-const LOCKOUT_SECS: u64 = 300;
+const ABSOLUTE_SESSION_TTL_SECS: u64 = 7 * 24 * 3600; // 7 days hard cap
+const DUMMY_HASH: &str = "pbkdf2_sha256$200000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserRecord {
     pub password_hash: String,
     #[serde(default)]
     pub totp_secret: String,
+    #[serde(default)]
+    pub recovery_codes: Vec<String>, // SHA-256 hex hashes of one-time recovery codes
+    #[serde(default)]
+    pub last_totp_step: i64, // Replay protection: last accepted 30s TOTP step
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
+    #[serde(default)]
+    pub id: String,
     pub username: String,
     pub csrf_token: String,
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub user_agent: String,
+    #[serde(default)]
+    pub created_at: u64,
     pub last_active: u64,
+    #[serde(default)]
+    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +53,7 @@ struct FailRecord {
 }
 
 pub struct SecurityState {
+    /// Keyed by SHA-256(raw_cookie_token) so plaintext session tokens are NEVER persisted on disk.
     sessions: Mutex<HashMap<String, SessionInfo>>,
     fails: Mutex<HashMap<String, FailRecord>>,
 }
@@ -57,16 +72,19 @@ impl SecurityState {
 
     fn persist_sessions(&self, map: &HashMap<String, SessionInfo>) {
         let p = data_dir().join("sessions.json");
+        let tmp = p.with_extension("tmp");
         if let Ok(json) = serde_json::to_string(map) {
-            let _ = fs::write(&p, json);
-            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+            if fs::write(&tmp, json).is_ok() {
+                let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                let _ = fs::rename(&tmp, &p);
+            }
         }
     }
 
-    pub fn check_rate_limit(&self, ip: &str) -> Result<(), u64> {
+    pub fn check_rate_limit(&self, key: &str) -> Result<(), u64> {
         let now = now_secs();
         let mut map = self.fails.lock().unwrap();
-        if let Some(rec) = map.get(ip) {
+        if let Some(rec) = map.get(key) {
             if rec.locked_until > now {
                 return Err(rec.locked_until - now);
             }
@@ -75,46 +93,65 @@ impl SecurityState {
         Ok(())
     }
 
-    pub fn record_fail(&self, ip: &str) -> u64 {
+    /// Exponential backoff rate limiting: 3-4 fails -> 30s, 5-6 -> 120s, 7-9 -> 300s, 10+ -> 900s.
+    pub fn record_fail(&self, key: &str) -> u64 {
         let now = now_secs();
         let mut map = self.fails.lock().unwrap();
-        let rec = map.entry(ip.to_string()).or_default();
+        let rec = map.entry(key.to_string()).or_default();
         rec.count += 1;
-        if rec.count >= MAX_FAILS {
-            rec.locked_until = now + LOCKOUT_SECS;
-            return LOCKOUT_SECS;
+        let lock_secs = match rec.count {
+            0..=2 => 0,
+            3..=4 => 30,
+            5..=6 => 120,
+            7..=9 => 300,
+            _ => 900,
+        };
+        if lock_secs > 0 {
+            rec.locked_until = now + lock_secs;
         }
-        0
+        lock_secs
     }
 
-    pub fn clear_fail(&self, ip: &str) {
-        self.fails.lock().unwrap().remove(ip);
+    pub fn clear_fail(&self, key: &str) {
+        self.fails.lock().unwrap().remove(key);
     }
 
-    pub fn create_session(&self, username: &str) -> (String, String) {
-        let token = rand_token(32);
+    pub fn create_session(&self, username: &str, ip: &str, user_agent: &str) -> (String, String) {
+        let raw_token = rand_token(32);
+        let token_hash = sha256_hex(&raw_token);
         let csrf = rand_token(24);
+        let now = now_secs();
         let sess = SessionInfo {
+            id: rand_token(6),
             username: username.to_string(),
             csrf_token: csrf.clone(),
-            last_active: now_secs(),
+            ip: ip.to_string(),
+            user_agent: summarize_ua(user_agent),
+            created_at: now,
+            last_active: now,
+            expires_at: now + ABSOLUTE_SESSION_TTL_SECS,
         };
         let mut map = self.sessions.lock().unwrap();
-        map.insert(token.clone(), sess);
+        // Prune expired sessions on login
+        map.retain(|_, v| v.expires_at == 0 || v.expires_at > now);
+        map.insert(token_hash, sess);
         self.persist_sessions(&map);
-        (token, csrf)
+        (raw_token, csrf)
     }
 
-    pub fn get_session(&self, token: &str, timeout_minutes: u64) -> Option<SessionInfo> {
-        if token.is_empty() {
+    pub fn get_session(&self, raw_token: &str, timeout_minutes: u64) -> Option<SessionInfo> {
+        if raw_token.is_empty() {
             return None;
         }
         let now = now_secs();
         let max_idle = timeout_minutes.max(1) * 60;
+        let token_hash = sha256_hex(raw_token);
         let mut map = self.sessions.lock().unwrap();
-        if let Some(sess) = map.get_mut(token) {
-            if now.saturating_sub(sess.last_active) > max_idle {
-                map.remove(token);
+        if let Some(sess) = map.get_mut(&token_hash) {
+            let expired_idle = now.saturating_sub(sess.last_active) > max_idle;
+            let expired_abs = sess.expires_at > 0 && now > sess.expires_at;
+            if expired_idle || expired_abs {
+                map.remove(&token_hash);
                 self.persist_sessions(&map);
                 return None;
             }
@@ -124,10 +161,57 @@ impl SecurityState {
         None
     }
 
-    pub fn destroy_session(&self, token: &str) {
-        if !token.is_empty() {
+    pub fn list_user_sessions(&self, username: &str, current_raw_token: &str) -> Vec<serde_json::Value> {
+        let cur_hash = sha256_hex(current_raw_token);
+        let now = now_secs();
+        let map = self.sessions.lock().unwrap();
+        let mut out: Vec<serde_json::Value> = map
+            .iter()
+            .filter(|(_, s)| s.username == username && (s.expires_at == 0 || s.expires_at > now))
+            .map(|(h, s)| {
+                serde_json::json!({
+                    "id": s.id,
+                    "ip": s.ip,
+                    "user_agent": s.user_agent,
+                    "created_at": s.created_at,
+                    "last_active": s.last_active,
+                    "expires_at": s.expires_at,
+                    "current": constant_time_eq(h.as_bytes(), cur_hash.as_bytes()),
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| b["last_active"].as_u64().cmp(&a["last_active"].as_u64()));
+        out
+    }
+
+    pub fn revoke_session_by_id(&self, username: &str, id: &str) -> bool {
+        let mut map = self.sessions.lock().unwrap();
+        let before = map.len();
+        map.retain(|_, s| !(s.username == username && s.id == id));
+        let removed = map.len() < before;
+        if removed {
+            self.persist_sessions(&map);
+        }
+        removed
+    }
+
+    pub fn revoke_other_sessions(&self, username: &str, keep_raw_token: &str) -> usize {
+        let keep_hash = sha256_hex(keep_raw_token);
+        let mut map = self.sessions.lock().unwrap();
+        let before = map.len();
+        map.retain(|h, s| s.username != username || constant_time_eq(h.as_bytes(), keep_hash.as_bytes()));
+        let removed = before.saturating_sub(map.len());
+        if removed > 0 {
+            self.persist_sessions(&map);
+        }
+        removed
+    }
+
+    pub fn destroy_session(&self, raw_token: &str) {
+        if !raw_token.is_empty() {
+            let token_hash = sha256_hex(raw_token);
             let mut map = self.sessions.lock().unwrap();
-            map.remove(token);
+            map.remove(&token_hash);
             self.persist_sessions(&map);
         }
     }
@@ -140,10 +224,50 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+pub fn sha256_hex(input: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(input.as_bytes());
+    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+
 fn rand_token(n_bytes: usize) -> String {
     let mut buf = vec![0u8; n_bytes];
     rand::thread_rng().fill_bytes(&mut buf);
     buf.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn summarize_ua(ua: &str) -> String {
+    let u = ua.trim();
+    if u.is_empty() {
+        return "Unknown Device".into();
+    }
+    let browser = if u.contains("Edg/") {
+        "Edge"
+    } else if u.contains("Chrome/") {
+        "Chrome"
+    } else if u.contains("Firefox/") {
+        "Firefox"
+    } else if u.contains("Safari/") {
+        "Safari"
+    } else if u.contains("curl") {
+        "cURL"
+    } else {
+        "Browser"
+    };
+    let os = if u.contains("Windows") {
+        "Windows"
+    } else if u.contains("Android") {
+        "Android"
+    } else if u.contains("iPhone") || u.contains("iPad") {
+        "iOS"
+    } else if u.contains("Mac OS") {
+        "macOS"
+    } else if u.contains("Linux") {
+        "Linux"
+    } else {
+        "OS"
+    };
+    format!("{} ({})", browser, os)
 }
 
 pub fn hash_password(password: &str) -> String {
@@ -181,7 +305,12 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     constant_time_eq(&actual, &expected)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+/// Timing-safe dummy verification when username does not exist (prevents username enumeration).
+pub fn verify_dummy_password(password: &str) {
+    let _ = verify_password(password, DUMMY_HASH);
+}
+
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -196,6 +325,38 @@ pub fn generate_totp_secret() -> String {
     let mut bytes = [0u8; 20];
     rand::thread_rng().fill_bytes(&mut bytes);
     base32_encode(&bytes)
+}
+
+pub fn generate_recovery_codes(count: usize) -> (Vec<String>, Vec<String>) {
+    const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut plain = Vec::with_capacity(count);
+    let mut hashed = Vec::with_capacity(count);
+    let mut rng = rand::thread_rng();
+    for _ in 0..count {
+        let mut buf = [0u8; 8];
+        rng.fill_bytes(&mut buf);
+        let s: String = buf.iter().map(|&b| CHARS[(b as usize) % CHARS.len()] as char).collect();
+        let code = format!("{}-{}", &s[0..4], &s[4..8]);
+        hashed.push(sha256_hex(&code));
+        plain.push(code);
+    }
+    (plain, hashed)
+}
+
+pub fn consume_recovery_code(stored_hashes: &mut Vec<String>, input: &str) -> bool {
+    let norm = input.trim().to_uppercase();
+    if norm.len() < 8 {
+        return false;
+    }
+    let candidate = sha256_hex(&norm);
+    if let Some(pos) = stored_hashes
+        .iter()
+        .position(|h| constant_time_eq(h.as_bytes(), candidate.as_bytes()))
+    {
+        stored_hashes.remove(pos);
+        return true;
+    }
+    false
 }
 
 fn base32_encode(data: &[u8]) -> String {
@@ -240,18 +401,23 @@ fn base32_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub fn verify_totp(secret: &str, code: &str) -> bool {
+/// Verifies a 6-digit TOTP code and enforces replay protection (`step > last_step`).
+pub fn verify_totp_step(secret: &str, code: &str, last_step: i64) -> Option<i64> {
     let code = code.trim();
     if code.len() != 6 || !code.bytes().all(|c| c.is_ascii_digit()) {
-        return false;
+        return None;
     }
     let key = match base32_decode(secret) {
         Some(k) if !k.is_empty() => k,
-        _ => return false,
+        _ => return None,
     };
     let counter = (now_secs() / 30) as i64;
     for offset in -1..=1 {
-        let msg = ((counter + offset) as u64).to_be_bytes();
+        let step = counter + offset;
+        if step <= last_step {
+            continue; // Replay protection: block reusing an already-consumed TOTP step
+        }
+        let msg = (step as u64).to_be_bytes();
         let mut mac = <Hmac<Sha1>>::new_from_slice(&key).unwrap();
         mac.update(&msg);
         let digest = mac.finalize().into_bytes();
@@ -262,10 +428,10 @@ pub fn verify_totp(secret: &str, code: &str) -> bool {
             | (digest[pos + 3] as u32);
         let otp = format!("{:06}", val % 1_000_000);
         if constant_time_eq(otp.as_bytes(), code.as_bytes()) {
-            return true;
+            return Some(step);
         }
     }
-    false
+    None
 }
 
 pub fn load_users() -> HashMap<String, UserRecord> {

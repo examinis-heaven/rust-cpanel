@@ -114,6 +114,8 @@ fn run_setup_cli(args: &[String]) {
         UserRecord {
             password_hash: hash_password(&password),
             totp_secret,
+            recovery_codes: Vec::new(),
+            last_totp_step: 0,
         },
     );
     save_users(&users).expect("Gagal menyimpan users.json");

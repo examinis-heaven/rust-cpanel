@@ -83,6 +83,12 @@
       await initApp();
     } catch (err) { $("login-error").textContent = err.message; $("login-error").classList.remove("hidden"); }
   };
+  if ($("btn-toggle-pass")) {
+    $("btn-toggle-pass").onclick = () => {
+      const inp = $("login-pass");
+      inp.type = inp.type === "password" ? "text" : "password";
+    };
+  }
   async function doLogout() { try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {} location.reload(); }
   $("btn-logout").onclick = doLogout; $("btn-logout-mobile").onclick = doLogout;
 
@@ -502,28 +508,58 @@
     try {
       const r = await api("/api/account/info");
       if ($("acc-2fa-status")) $("acc-2fa-status").textContent = r.totp_enabled ? "Aktif" : "Nonaktif";
+      if ($("acc-rec-count")) $("acc-rec-count").textContent = r.totp_enabled ? `(${r.recovery_remaining ?? 0} recovery code tersisa)` : "";
     } catch (_) {}
+    loadActiveSessions();
   }
+  async function loadActiveSessions() {
+    const el = $("active-sessions-list");
+    if (!el) return;
+    try {
+      const r = await api("/api/account/sessions");
+      const list = r.sessions || [];
+      el.innerHTML = list.length ? list.map((s) => `<div class="service-item">
+        <div>
+          <b>${s.user_agent || "Device"}</b> ${s.current ? '<span class="badge" style="color:var(--ok)">Current Session</span>' : ""}
+          <div class="muted small-text" style="margin:2px 0 0">IP: <code>${s.ip || "-"}</code> • Aktif: ${new Date((s.last_active || 0) * 1000).toLocaleString("id-ID")}</div>
+        </div>
+        ${s.current ? "" : `<button class="btn danger small" onclick="window.__revokeSess('${s.id}')">Revoke</button>`}
+      </div>`).join("") : "<span class='muted small-text'>Tidak ada sesi aktif</span>";
+    } catch (e) { el.textContent = e.message; }
+  }
+  window.__revokeSess = async (id) => {
+    await api(`/api/account/sessions/${id}`, { method: "DELETE" });
+    toast("Sesi perangkat dicabut");
+    loadActiveSessions();
+  };
+  if ($("btn-revoke-others")) $("btn-revoke-others").onclick = async () => {
+    const r = await api("/api/account/sessions/revoke-others", { method: "POST" });
+    toast(`${r.revoked || 0} sesi perangkat lain berhasil di-logout`);
+    loadActiveSessions();
+  };
   if ($("btn-acc-pass")) $("btn-acc-pass").onclick = async () => {
     try {
-      await api("/api/account/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current_password: $("acc-cur-pass").value, new_password: $("acc-new-pass").value }) });
+      const r = await api("/api/account/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current_password: $("acc-cur-pass").value, new_password: $("acc-new-pass").value }) });
       $("acc-cur-pass").value = ""; $("acc-new-pass").value = "";
-      toast("Password admin berhasil diubah");
+      toast(`Password diubah (${r.revoked_others || 0} sesi lain di-logout)`);
+      loadActiveSessions();
     } catch (e) { toast(e.message); }
   };
   if ($("btn-acc-2fa-on")) $("btn-acc-2fa-on").onclick = async () => {
     try {
       const r = await api("/api/account/2fa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enable: true }) });
       $("acc-2fa-status").textContent = "Aktif";
-      $("acc-2fa-secret").textContent = `Secret TOTP: ${r.secret}\nURI Authenticator:\n${r.otpauth_uri}`;
+      if ($("acc-rec-count")) $("acc-rec-count").textContent = `(${(r.recovery_codes || []).length} recovery code tersisa)`;
+      $("acc-2fa-secret").textContent = `Secret TOTP: ${r.secret}\nURI Authenticator:\n${r.otpauth_uri}\n\n8 ONE-TIME RECOVERY CODES (SIMPAN SEKARANG, HANYA MUNCUL SEKALI):\n${(r.recovery_codes || []).join("  ")}`;
       $("acc-2fa-secret").classList.remove("hidden");
-      toast("2FA TOTP diaktifkan — simpan secret di aplikasi Authenticator!");
+      toast("2FA TOTP + 8 Recovery Codes diaktifkan!");
     } catch (e) { toast(e.message); }
   };
   if ($("btn-acc-2fa-off")) $("btn-acc-2fa-off").onclick = async () => {
     try {
       await api("/api/account/2fa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enable: false }) });
       $("acc-2fa-status").textContent = "Nonaktif";
+      if ($("acc-rec-count")) $("acc-rec-count").textContent = "";
       $("acc-2fa-secret").classList.add("hidden");
       toast("2FA TOTP dinonaktifkan");
     } catch (e) { toast(e.message); }

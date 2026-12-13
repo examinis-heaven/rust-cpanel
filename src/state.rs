@@ -1,10 +1,14 @@
 use axum::{
-    http::{header, HeaderMap, Method, StatusCode},
+    extract::Request,
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::Next,
+    response::Response,
     Json,
 };
+use std::net::SocketAddr;
 
 use crate::config::load_config;
-use crate::security::{validate_ws_origin, SecurityState, SessionInfo};
+use crate::security::{constant_time_eq, validate_ws_origin, SecurityState, SessionInfo};
 use crate::system_info::MetricsCollector;
 use crate::terminal::TerminalManager;
 
@@ -40,6 +44,38 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> String {
     String::new()
 }
 
+/// Extracts real client IP behind Cloudflare Tunnel / reverse proxies (`CF-Connecting-IP` -> `X-Forwarded-For` -> peer IP).
+pub fn real_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
+    if let Some(cf) = headers.get("CF-Connecting-IP").and_then(|v| v.to_str().ok()) {
+        let trimmed = cf.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(xff) = headers.get("X-Forwarded-For").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff.split(',').next().map(|s| s.trim()) {
+            if !first.is_empty() {
+                return first.to_string();
+            }
+        }
+    }
+    peer.ip().to_string()
+}
+
+pub fn is_https_request(headers: &HeaderMap) -> bool {
+    if let Some(proto) = headers.get("X-Forwarded-Proto").and_then(|v| v.to_str().ok()) {
+        if proto.eq_ignore_ascii_case("https") {
+            return true;
+        }
+    }
+    if let Some(cfv) = headers.get("CF-Visitor").and_then(|v| v.to_str().ok()) {
+        if cfv.contains("\"https\"") {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn require_auth(
     state: &AppState,
     headers: &HeaderMap,
@@ -62,7 +98,7 @@ pub fn require_auth(
             .get("X-CSRF-Token")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if csrf != sess.csrf_token {
+        if !constant_time_eq(csrf.as_bytes(), sess.csrf_token.as_bytes()) {
             return Err((
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({"detail": "CSRF token tidak valid"})),
@@ -81,4 +117,28 @@ pub fn require_ws_auth(state: &AppState, headers: &HeaderMap) -> Option<SessionI
     }
     let token = extract_cookie(headers, SESSION_COOKIE);
     state.sec.get_session(&token, cfg.session_timeout_minutes)
+}
+
+/// Global hardened security headers middleware (OWASP recommended).
+pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let is_https = is_https_request(req.headers());
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    h.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("geolocation=(), microphone=(), camera=()"),
+    );
+    if is_https {
+        h.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    res
 }

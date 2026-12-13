@@ -6,7 +6,7 @@
   <title>cPanel — Rust Server Administrator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/xterm.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261214c" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214d" />
 </head>
 <body>
   <div id="toast-container"></div>
@@ -40,13 +40,17 @@
           <input type="text" id="login-user" autocomplete="username" required value="admin" />
         </label>
         <label>Password
-          <input type="password" id="login-pass" autocomplete="current-password" required />
+          <div style="display:flex;gap:6px;margin-top:4px">
+            <input type="password" id="login-pass" autocomplete="current-password" required style="margin-top:0" />
+            <button type="button" id="btn-toggle-pass" class="btn small" title="Tampilkan / sembunyikan password" style="flex-shrink:0">👁</button>
+          </div>
         </label>
-        <label>Kode 2FA TOTP <span class="muted">(opsional jika aktif)</span>
-          <input type="text" id="login-totp" inputmode="numeric" maxlength="6" placeholder="123456" />
+        <label>2FA TOTP / Recovery Code <span class="muted">(opsional jika 2FA aktif)</span>
+          <input type="text" id="login-totp" autocomplete="one-time-code" maxlength="12" placeholder="123456 atau XXXX-XXXX" />
         </label>
         <div id="login-error" class="alert error hidden"></div>
         <button type="submit" class="btn primary full-width">Masuk ke cPanel</button>
+        <p class="muted small-text" style="text-align:center;margin-top:12px">PBKDF2-SHA256 • Hashed Sessions • CSRF &amp; Backoff Protected</p>
       </form>
     </div>
   </main>
@@ -1032,23 +1036,29 @@
               </form>
             </div>
             <div class="card">
-              <h3>Account Security — Ganti Password &amp; 2FA TOTP</h3>
+              <h3>Account Security — Password, 2FA TOTP &amp; Active Sessions</h3>
               <div class="form-stack">
                 <div class="grid cards-2">
                   <label>Password Saat Ini <input type="password" id="acc-cur-pass" /></label>
-                  <label>Password Baru (min 6) <input type="password" id="acc-new-pass" /></label>
+                  <label>Password Baru (min 8 karakter) <input type="password" id="acc-new-pass" /></label>
                 </div>
-                <button id="btn-acc-pass" class="btn primary small">Ganti Password Admin</button>
+                <button id="btn-acc-pass" class="btn primary small">Ganti Password &amp; Logout Perangkat Lain</button>
               </div>
               <hr class="sep" />
               <div class="panel-actions" style="justify-content:space-between">
-                <span>Status 2FA TOTP: <b id="acc-2fa-status">Memuat...</b></span>
+                <span>Status 2FA TOTP: <b id="acc-2fa-status">Memuat...</b> <span id="acc-rec-count" class="muted small-text"></span></span>
                 <div>
                   <button id="btn-acc-2fa-on" class="btn blue small">Aktifkan 2FA</button>
                   <button id="btn-acc-2fa-off" class="btn danger small">Nonaktifkan 2FA</button>
                 </div>
               </div>
               <pre id="acc-2fa-secret" class="log-box hidden" style="margin-bottom:10px"></pre>
+              <hr class="sep" />
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <h3 style="margin:0;border:none;padding:0">Active Sessions (Perangkat Aktif)</h3>
+                <button id="btn-revoke-others" class="btn danger small">Logout Semua Perangkat Lain</button>
+              </div>
+              <div id="active-sessions-list" style="margin-bottom:12px"></div>
               <hr class="sep" />
               <h3>Utilitas &amp; Audit Log</h3>
               <div class="panel-actions">
@@ -1086,6 +1096,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214c"></script>
+  <script src="/static/js/app.js?v=20261214d"></script>
 </body>
 </html>
