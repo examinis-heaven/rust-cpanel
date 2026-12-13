@@ -55,6 +55,7 @@ struct FailRecord {
 #[derive(Debug, Clone)]
 pub struct MfaChallenge {
     pub username: String,
+    #[allow(dead_code)]
     pub ip: String,
     pub user_agent: String,
     pub expires_at: u64,

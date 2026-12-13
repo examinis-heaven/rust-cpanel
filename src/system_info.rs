@@ -275,11 +275,13 @@ impl MetricsCollector {
         let mut sys = self.sys.lock().unwrap();
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
         let total_mem = sys.total_memory().max(1) as f64;
+        let num_cores = sys.cpus().len().max(1) as f64;
         let mut procs: Vec<serde_json::Value> = sys
             .processes()
             .iter()
             .map(|(pid, p)| {
                 let mem_pct = ((p.memory() as f64 / total_mem) * 1000.0).round() / 10.0;
+                let cpu_pct = (((p.cpu_usage() as f64) / num_cores).clamp(0.0, 100.0) * 10.0).round() / 10.0;
                 let cmd: String = p
                     .cmd()
                     .iter()
@@ -291,7 +293,7 @@ impl MetricsCollector {
                     "ppid": p.parent().map(|x| x.as_u32()).unwrap_or(0),
                     "name": p.name().to_string_lossy(),
                     "user": p.user_id().map(|u| u.to_string()).unwrap_or_else(|| "N/A".into()),
-                    "cpu": (p.cpu_usage() * 10.0).round() / 10.0,
+                    "cpu": cpu_pct,
                     "ram": mem_pct,
                     "status": format!("{:?}", p.status()),
                     "cmd": if cmd.is_empty() { p.name().to_string_lossy().into_owned() } else { cmd.chars().take(180).collect() },

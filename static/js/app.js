@@ -332,7 +332,7 @@
     } else {
       list.sort((a, b) => sortBy === "name" ? a.name.localeCompare(b.name) : sortBy === "pid" ? a.pid - b.pid : b[sortBy] - a[sortBy]);
     }
-    $("proc-tbody").innerHTML = list.slice(0, 200).map((p) => `<tr><td>${p.pid}</td><td title="${p.cmd.replace(/"/g,"&quot;")}">${p.indent ? "└─ ".padStart(p.indent*2+3," ") : ""}${p.name}</td><td>${p.user}</td><td>${p.cpu}%</td><td>${p.ram}%</td><td>${p.status}</td><td><button class="btn small" onclick="window.__killProc(${p.pid},'${p.name}',false)">Kill</button> <button class="btn danger small" onclick="window.__killProc(${p.pid},'${p.name}',true)">Force</button></td></tr>`).join("");
+    $("proc-tbody").innerHTML = list.slice(0, 200).map((p) => `<tr><td>${p.pid}</td><td title="${p.cmd.replace(/"/g,"&quot;")}">${p.indent ? "└─ ".padStart(p.indent*2+3," ") : ""}${p.name}</td><td>${p.user}</td><td>${Number(p.cpu || 0).toFixed(1)}%</td><td>${Number(p.ram || 0).toFixed(1)}%</td><td>${p.status}</td><td><button class="btn small" onclick="window.__killProc(${p.pid},'${p.name}',false)">Kill</button> <button class="btn danger small" onclick="window.__killProc(${p.pid},'${p.name}',true)">Force</button></td></tr>`).join("");
   }
   window.__killProc = (pid, name, force) => {
     showModal(force ? "Force Kill" : "Kill Proses", `<p>Yakin matikan <b>${name}</b> (PID ${pid})?</p>`, [
