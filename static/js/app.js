@@ -577,6 +577,46 @@
   $("btn-backup-create").onclick = async () => { try { const r = await api("/api/cpanel/backups/create", { method: "POST" }); toast(`Backup dibuat: ${r.name}`); loadCpanel(); } catch (e) { toast(e.message); } };
   $("btn-smtp-save").onclick = async () => { await api("/api/cpanel/smtp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: $("smtp-host").value, port: Number($("smtp-port").value), username: $("smtp-user").value, password: $("smtp-pass").value, from: $("smtp-from").value, to: $("smtp-to").value }) }); toast("SMTP disimpan"); };
   $("btn-smtp-test").onclick = async () => { try { const r = await api("/api/cpanel/smtp/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subject: "Test Rust cPanel", body: "Email uji dari server Ubuntu Proot." }) }); toast(r.output); } catch (e) { toast(e.message); } };
+
+  // GOOGLE WORKSPACE & EMAIL DNS (MX / SPF / DKIM / DMARC)
+  async function loadEmailDns() {
+    try {
+      const r = await api("/api/cpanel/cloudflare/records");
+      const list = (r.result || []).filter((x) => x.type === "MX" || x.type === "TXT");
+      $("em-dns-wrap").innerHTML = list.length
+        ? `<table class="data-table"><thead><tr><th>Type</th><th>Name</th><th>Priority</th><th>Value</th><th>Aksi</th></tr></thead><tbody>${list.map((x) => `<tr><td><span class="badge">${x.type}</span></td><td>${x.name}</td><td>${x.priority ?? "-"}</td><td style="max-width:360px;overflow:hidden;text-overflow:ellipsis"><code>${x.content}</code></td><td><button class="btn danger small" onclick="window.__delEmDns('${x.id}')">✕</button></td></tr>`).join("")}</tbody></table>`
+        : "<span class='muted small-text'>Belum ada MX / TXT record untuk email di Cloudflare.</span>";
+    } catch (e) { toast(e.message); }
+  }
+  window.__delEmDns = async (id) => { await api(`/api/cpanel/cloudflare/records/${id}`, { method: "DELETE" }); toast("Email DNS record dihapus"); loadEmailDns(); };
+  if ($("btn-em-dns-load")) $("btn-em-dns-load").onclick = loadEmailDns;
+  if ($("btn-em-dns-add")) $("btn-em-dns-add").onclick = async () => {
+    try {
+      await api("/api/cpanel/email/dns", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rtype: $("em-dns-type").value, name: $("em-dns-name").value.trim(), priority: Number($("em-dns-pri").value) || 1, content: $("em-dns-content").value.trim() }) });
+      $("em-dns-content").value = ""; toast("Email DNS record ditambahkan"); loadEmailDns();
+    } catch (e) { toast(e.message); }
+  };
+  if ($("btn-gw-apply")) $("btn-gw-apply").onclick = async () => {
+    try {
+      toast("Menerapkan DNS Google Workspace ke Cloudflare...");
+      const r = await api("/api/cpanel/email/google-workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domain: $("gw-domain").value.trim(),
+          verify_token: $("gw-verify").value.trim(),
+          dkim_key: $("gw-dkim").value.trim(),
+          apply_mx: $("gw-mx").checked,
+          apply_spf: $("gw-spf").checked,
+          apply_dmarc: $("gw-dmarc").checked,
+        }),
+      });
+      $("gw-result").textContent = (r.results || []).join("\n");
+      $("gw-result").classList.remove("hidden");
+      toast("Google Workspace DNS selesai diterapkan!");
+      loadEmailDns();
+    } catch (e) { toast(e.message); }
+  };
   $("btn-cf-save").onclick = async () => { await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim() }) }); toast("Cloudflare disimpan"); };
   $("btn-cf-load").onclick = async () => {
     try {

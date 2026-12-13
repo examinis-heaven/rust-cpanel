@@ -55,12 +55,24 @@ Masing-masing memiliki halaman mandiri yang terstruktur:
 .
 ├── Cargo.toml                 # Dependensi Rust (Axum, Tokio, Sysinfo, Rusqlite, dll.)
 ├── src/
-│   ├── main.rs                # Router Axum, auth/CSRF middleware, & semua REST/WS API
-│   ├── cpanel.rs              # File Manager, Domains, Cloudflare, Nginx, SQLite, Disk Usage, Privacy, Redirects
+│   ├── main.rs                # Entrypoint ramping (~115 baris): CLI --setup, spawn FTP, mount modular Router
+│   ├── state.rs               # Shared AppState, cookie parser, & auth/CSRF/WebSocket middleware
 │   ├── config.rs              # Manajemen konfigurasi panel & path direktori
 │   ├── security.rs            # PBKDF2 hashing, TOTP 2FA, session persistence, rate limit, audit log
 │   ├── system_info.rs         # Collector metrik CPU/RAM/Disk/Network & daftar paket
-│   └── terminal.rs            # Native PTY manager (forkpty) untuk multi-tab terminal
+│   ├── terminal.rs            # Native PTY manager (forkpty) untuk multi-tab terminal
+│   ├── cpanel.rs              # Logika bisnis File Manager, Domains, Cloudflare, Nginx, SQLite, Disk Usage, Privacy, Redirects
+│   ├── ftp.rs                 # Built-in Pure Rust Tokio FTP Server (port 2121, Virtual Chroot)
+│   └── routes/                # Router Axum modular (skalabel & mudah dikembangkan)
+│       ├── mod.rs             # Penggabung seluruh sub-router
+│       ├── pages.rs           # /, /filemanager, /static/* (Cache-Control: no-cache)
+│       ├── auth.rs            # /api/auth/* & /api/account/* (login, logout, password, 2FA)
+│       ├── system.rs          # Overview, metrics WS, processes, packages, network, services, logs, settings, audit
+│       ├── terminal.rs        # Multi-tab terminal REST & WebSocket
+│       ├── files.rs           # Seluruh endpoint Online File Manager (/api/files/*)
+│       ├── domains.rs         # Domains, Subdomains, SSL, Cloudflare DNS, Nginx, Redirects, Privacy, Disk Usage, Error Pages
+│       ├── hosting.rs         # SQLite, App Deployer, Backups, Stack Installer, SSH Keys, Cron Jobs
+│       └── mail_ftp.rs        # SMTP Relay, Google Workspace 1-Klik DNS, MX/SPF/DKIM, & FTP Accounts
 ├── templates/
 │   ├── index.html             # Dashboard cPanel (Jupiter Dark)
 │   └── filemanager.html       # Standalone Online File Manager (/filemanager)

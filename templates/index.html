@@ -6,7 +6,7 @@
   <title>cPanel — Rust Server Administrator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/xterm.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261214b" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214c" />
 </head>
 <body>
   <div id="toast-container"></div>
@@ -219,6 +219,14 @@
                   <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
                 </div>
                 <div class="tool-grid">
+                  <button class="tool-card" data-go="email">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                    <span>Google Workspace Setup</span>
+                  </button>
+                  <button class="tool-card" data-go="email">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                    <span>MX Entry &amp; SPF / DKIM</span>
+                  </button>
                   <button class="tool-card" data-go="email">
                     <svg class="ico-lg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                     <span>SMTP Relay &amp; Test</span>
@@ -775,36 +783,81 @@
           </div>
         </section>
 
-        <!-- TAB: EMAIL / SMTP -->
+        <!-- TAB: EMAIL / GOOGLE WORKSPACE / MX / SPF / SMTP -->
         <section id="tab-email" class="tab-panel">
           <div class="mod-header">
             <div class="mod-header-title">
               <svg class="ico-lg" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
               <div>
-                <h2>Email &amp; SMTP Relay</h2>
-                <p class="muted">Konfigurasi server SMTP untuk pengiriman notifikasi dan pengujian email keluar.</p>
+                <h2>Email — Google Workspace, MX / SPF / DKIM &amp; SMTP</h2>
+                <p class="muted">Hubungkan domain Anda ke Google Workspace (G Suite) 1-klik lewat Cloudflare DNS, kelola MX/SPF/DKIM/DMARC, dan atur SMTP Relay.</p>
               </div>
             </div>
           </div>
-          <div class="card" style="max-width:720px">
-            <div class="form-stack">
-              <div class="grid cards-2">
-                <label>SMTP Host <input type="text" id="smtp-host" placeholder="smtp.gmail.com" /></label>
-                <label>Port <input type="number" id="smtp-port" value="465" /></label>
-              </div>
-              <div class="grid cards-2">
-                <label>Username <input type="text" id="smtp-user" placeholder="email@gmail.com" /></label>
-                <label>Password / App Pass <input type="password" id="smtp-pass" /></label>
-              </div>
-              <div class="grid cards-2">
-                <label>From <input type="text" id="smtp-from" /></label>
-                <label>To (Tujuan) <input type="text" id="smtp-to" /></label>
-              </div>
-              <div class="panel-actions">
-                <button id="btn-smtp-save" class="btn">Simpan SMTP</button>
-                <button id="btn-smtp-test" class="btn primary">Test Kirim Email</button>
+
+          <div class="grid cards-2">
+            <!-- Card 1: 1-Click Google Workspace DNS Setup -->
+            <div class="card">
+              <h3>Google Workspace (G Suite) — 1-Klik DNS Setup</h3>
+              <div class="form-stack">
+                <label>Domain Email <input type="text" id="gw-domain" value="danuseptiadi.my.id" placeholder="danuseptiadi.my.id" /></label>
+                <label>Google Site Verification TXT <span class="muted">(opsional — dari admin.google.com)</span>
+                  <input type="text" id="gw-verify" placeholder="google-site-verification=xxxxxxxx..." />
+                </label>
+                <label>DKIM Value (<code>google._domainkey</code>) <span class="muted">(opsional)</span>
+                  <input type="text" id="gw-dkim" placeholder="v=DKIM1; k=rsa; p=MIIBIjAN..." />
+                </label>
+                <div class="panel-actions" style="margin-bottom:6px">
+                  <label class="checkbox-inline"><input type="checkbox" id="gw-mx" checked /> MX (<code>smtp.google.com</code>, Pri 1)</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="gw-spf" checked /> SPF (<code>_spf.google.com</code>)</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="gw-dmarc" checked /> DMARC (<code>_dmarc</code>)</label>
+                </div>
+                <button id="btn-gw-apply" class="btn primary">Apply Google Workspace DNS (1-Klik)</button>
+                <pre id="gw-result" class="log-box hidden" style="margin-top:10px;max-height:130px"></pre>
               </div>
             </div>
+
+            <!-- Card 2: SMTP Relay & Test -->
+            <div class="card">
+              <h3>SMTP Relay &amp; Test Email</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label>SMTP Host <input type="text" id="smtp-host" placeholder="smtp.gmail.com" /></label>
+                  <label>Port <input type="number" id="smtp-port" value="465" /></label>
+                </div>
+                <div class="grid cards-2">
+                  <label>Username <input type="text" id="smtp-user" placeholder="email@danuseptiadi.my.id" /></label>
+                  <label>Password / App Pass <input type="password" id="smtp-pass" /></label>
+                </div>
+                <div class="grid cards-2">
+                  <label>From <input type="text" id="smtp-from" /></label>
+                  <label>To (Tujuan) <input type="text" id="smtp-to" /></label>
+                </div>
+                <div class="panel-actions">
+                  <button id="btn-smtp-save" class="btn">Simpan SMTP</button>
+                  <button id="btn-smtp-test" class="btn primary">Test Kirim Email</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 3: MX Entry & SPF / TXT Records (Ezyro Style) -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <h3 style="margin:0;border:none;padding:0">MX Entry &amp; SPF / DKIM / DMARC Records (Cloudflare)</h3>
+              <button id="btn-em-dns-load" class="btn blue small">Muat Email DNS</button>
+            </div>
+            <div class="toolbar-row">
+              <select id="em-dns-type" style="max-width:120px">
+                <option value="MX">MX</option>
+                <option value="TXT">TXT (SPF/DKIM)</option>
+              </select>
+              <input type="text" id="em-dns-name" value="danuseptiadi.my.id" placeholder="danuseptiadi.my.id atau _dmarc.danuseptiadi.my.id" />
+              <input type="number" id="em-dns-pri" value="1" placeholder="Priority (MX)" style="max-width:110px" />
+              <input type="text" id="em-dns-content" placeholder="smtp.google.com atau v=spf1 ..." />
+              <button id="btn-em-dns-add" class="btn primary">+ Tambah</button>
+            </div>
+            <div class="table-wrap" id="em-dns-wrap"></div>
           </div>
         </section>
 
@@ -1033,6 +1086,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214b"></script>
+  <script src="/static/js/app.js?v=20261214c"></script>
 </body>
 </html>
