@@ -1,5 +1,6 @@
 mod config;
 mod cpanel;
+mod ftp;
 mod security;
 mod system_info;
 mod terminal;
@@ -68,6 +69,9 @@ async fn main() {
         term: TerminalManager::new(),
     });
 
+    // Start built-in Pure Rust FTP Server (port 2121)
+    ftp::spawn_ftp_server();
+
     let app = Router::new()
         .route("/", get(serve_index))
         .route("/filemanager", get(serve_filemanager))
@@ -132,6 +136,8 @@ async fn main() {
         .route("/api/cpanel/redirects", get(api_redirects_list).post(api_redirects_save))
         .route("/api/cpanel/redirects/:id", delete(api_redirects_del))
         .route("/api/cpanel/error-pages", get(api_error_page_get).post(api_error_page_save))
+        .route("/api/cpanel/ftp", get(api_ftp_list).post(api_ftp_create))
+        .route("/api/cpanel/ftp/:id", delete(api_ftp_delete))
         .route("/api/account/info", get(api_account_info))
         .route("/api/account/password", post(api_account_password))
         .route("/api/account/2fa", post(api_account_2fa))
@@ -1657,5 +1663,66 @@ async fn api_account_2fa(
         let _ = save_users(&users);
         audit_log("2fa_disabled", &sess.username, &addr.ip().to_string(), "");
         Json(serde_json::json!({"ok": true, "totp_enabled": false})).into_response()
+    }
+}
+
+// -------- PURE RUST FTP ACCOUNTS API --------
+async fn api_ftp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method) -> Response {
+    if let Err(e) = require_auth(&st, &headers, &method) { return e.into_response(); }
+    let accounts: Vec<serde_json::Value> = ftp::list_accounts()
+        .into_iter()
+        .map(|a| serde_json::json!({
+            "id": a.id,
+            "username": a.username,
+            "home_dir": a.home_dir,
+            "created_at": a.created_at,
+        }))
+        .collect();
+    Json(serde_json::json!({
+        "port": ftp::FTP_PORT,
+        "running": true,
+        "accounts": accounts,
+    })).into_response()
+}
+
+#[derive(Deserialize)]
+struct FtpCreateReq {
+    username: String,
+    password: String,
+    #[serde(default)]
+    home_dir: String,
+}
+
+async fn api_ftp_create(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Json(body): Json<FtpCreateReq>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    match ftp::create_account(&body.username, &body.password, &body.home_dir) {
+        Ok(acc) => {
+            audit_log("ftp_create", &sess.username, &addr.ip().to_string(), &acc.username);
+            Json(serde_json::json!({"ok": true, "username": acc.username, "home_dir": acc.home_dir})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
+    }
+}
+
+async fn api_ftp_delete(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    match ftp::delete_account(&id) {
+        Ok(_) => {
+            audit_log("ftp_delete", &sess.username, &addr.ip().to_string(), &id);
+            Json(serde_json::json!({"ok": true})).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
     }
 }

@@ -89,7 +89,7 @@
   function switchTab(tab, updateHash = true) {
     if (tab === "files") { window.open("/filemanager", "_blank", "noopener"); return; }
     if (tab === "cpanel") tab = "domains";
-    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
+    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "ftp", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
     if (!validTabs.includes(tab)) tab = "tools";
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -98,6 +98,7 @@
       tools: "Tools", overview: "Server Specs", monitor: "Monitoring Real-Time", processes: "Process Manager",
       terminal: "Terminal Full Access", files: "Online File Manager",
       domains: "Addon Domains", subdomains: "Sub Domains", redirects: "Redirects", dns: "Cloudflare DNS & Nginx",
+      ftp: "FTP Accounts",
       databases: "SQLite Databases", backups: "Backups & Restore",
       email: "Email & SMTP Relay", security: "Security & SSL", software: "Apps, Stack Installer & Cron",
       diskusage: "Disk Space Usage", errorpages: "Custom Error Pages",
@@ -113,6 +114,7 @@
     }
     if (tab === "processes") loadProcesses();
     if (["domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software"].includes(tab)) loadCpanel();
+    if (tab === "ftp") loadFtpAccounts();
     if (tab === "diskusage") loadDiskUsage();
     if (tab === "errorpages") loadErrorPage(state.errCode || "404");
     if (tab === "packages") loadPackages(state.pkgType);
@@ -466,6 +468,36 @@
   };
 
   // ACCOUNT SECURITY (Change Password & 2FA TOTP)
+  async function loadFtpAccounts() {
+    try {
+      const r = await api("/api/cpanel/ftp");
+      if ($("ftp-port-val")) $("ftp-port-val").textContent = r.port || 2121;
+      const host = location.hostname || "192.168.1.22";
+      if ($("ftp-host-lan") && /^\d+\./.test(host)) $("ftp-host-lan").textContent = host;
+      const list = r.accounts || [];
+      $("ftp-tbody").innerHTML = list.length ? list.map((a) => `<tr>
+        <td><b>${a.username}</b></td>
+        <td><a href="/filemanager?path=${encodeURIComponent(a.home_dir)}" target="_blank" rel="noopener" class="fm-file-link"><code>${a.home_dir}</code></a></td>
+        <td><code>${$("ftp-host-lan")?.textContent || "192.168.1.22"}:${r.port || 2121}</code></td>
+        <td>
+          <div class="panel-actions" style="margin:0">
+            <a class="btn blue small" href="/filemanager?path=${encodeURIComponent(a.home_dir)}" target="_blank" rel="noopener">File Manager</a>
+            <button class="btn danger small" onclick="window.__delFtp('${a.id}','${a.username}')">Delete</button>
+          </div>
+        </td>
+      </tr>`).join("") : `<tr><td colspan="4" class="muted" style="text-align:center;padding:18px">Belum ada akun FTP. Buat akun FTP di atas untuk deploy lewat FileZilla / WinSCP!</td></tr>`;
+    } catch (e) { toast(e.message); }
+  }
+  window.__delFtp = async (id, u) => { if (!confirm(`Hapus akun FTP ${u}?`)) return; await api(`/api/cpanel/ftp/${id}`, { method: "DELETE" }); toast("Akun FTP dihapus"); loadFtpAccounts(); };
+  if ($("btn-ftp-create")) $("btn-ftp-create").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/ftp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("ftp-user").value.trim(), password: $("ftp-pass").value, home_dir: $("ftp-dir").value.trim() }) });
+      $("ftp-user").value = ""; $("ftp-pass").value = "";
+      toast(`Akun FTP '${r.username}' dibuat (${r.home_dir})`);
+      loadFtpAccounts();
+    } catch (e) { toast(e.message); }
+  };
+
   async function loadAccountInfo() {
     try {
       const r = await api("/api/account/info");
