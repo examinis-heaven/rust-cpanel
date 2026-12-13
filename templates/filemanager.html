@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Online File Manager — Rust cPanel</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Cpath d='M16 22a4 4 0 0 1 4-4h10l4 4h14a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4z' fill='none' stroke='white' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214" />
+  <style>
+    html, body { height: 100%; overflow: hidden; }
+    .fm-shell { height: 100vh; min-height: 100vh; }
+    .fm-sidebar { display: flex !important; }
+    .fm-side-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+    @media (max-width: 760px) {
+      .fm-sidebar { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast-container"></div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Konfirmasi</h3>
+        <button id="modal-close" class="btn-icon" aria-label="Tutup">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Standalone Full-Viewport Ezyro Online File Manager (Single Sidebar Only!) -->
+  <section id="tab-files" class="tab-panel active">
+    <div class="fm-shell" id="fm-shell">
+      <aside class="fm-sidebar">
+        <div class="fm-side-brand">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>File Manager</span>
+        </div>
+        <div>
+          <div class="fm-side-sec-title">Quick Access</div>
+          <div class="fm-side-list">
+            <button class="fm-side-btn active" id="fm-qa-home">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              Home (/root)
+            </button>
+            <button class="fm-side-btn" id="fm-qa-www">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/></svg>
+              Web Root (/var/www)
+            </button>
+            <button class="fm-side-btn" id="fm-qa-upload">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Upload Files
+            </button>
+            <button class="fm-side-btn" id="fm-qa-unzip">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+              Upload &amp; Unzip
+            </button>
+            <button class="fm-side-btn" id="fm-qa-mkdir">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+              New Folder
+            </button>
+            <button class="fm-side-btn" id="fm-qa-newfile">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+              New File
+            </button>
+          </div>
+        </div>
+        <div>
+          <div class="fm-side-sec-title">Actions</div>
+          <div class="fm-side-list">
+            <button class="fm-side-btn" id="fm-act-refresh">
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              Refresh
+            </button>
+            <button class="fm-side-btn" id="fm-act-selall">
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              Select All
+            </button>
+          </div>
+        </div>
+        <div>
+          <div class="fm-side-sec-title">Preferences</div>
+          <div class="fm-side-list">
+            <button class="fm-side-btn" id="fm-pref-theme">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              Toggle Theme
+            </button>
+            <button class="fm-side-btn" id="fm-pref-view">
+              <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              Toggle View
+            </button>
+            <button class="fm-side-btn" id="fm-pref-reset">
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+              Reset Settings
+            </button>
+          </div>
+        </div>
+        <div class="fm-side-footer">
+          <a class="fm-side-btn" href="/#tools" style="text-decoration:none">
+            <svg class="ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            Back to cPanel
+          </a>
+        </div>
+      </aside>
+
+      <div class="fm-main">
+        <div class="fm-toolbar">
+          <div class="fm-toolbar-left">
+            <div class="fm-breadcrumbs" id="fm-breadcrumbs"></div>
+            <div class="fm-search-box">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="fm-search" placeholder="Search (/)" />
+            </div>
+          </div>
+          <div class="fm-toolbar-right">
+            <button class="fm-pill-btn" id="fm-btn-help" title="Keyboard shortcuts (?)">?</button>
+            <div class="fm-seg">
+              <button id="fm-view-grid" title="Grid View">
+                <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              </button>
+              <button id="fm-view-list" class="active" title="List View">
+                <svg class="ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </button>
+            </div>
+            <button class="fm-pill-btn upload" id="fm-btn-upload" title="Upload (Shift+U)">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Upload
+            </button>
+            <button class="fm-pill-btn" id="fm-btn-newfile" title="New File (Shift+N)">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+              New File
+            </button>
+            <button class="fm-pill-btn" id="fm-btn-mkdir" title="New Folder (Shift+F)">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+              New Folder
+            </button>
+            <button class="fm-pill-btn edit" id="fm-btn-edit" title="Edit Selected (Shift+E)" disabled>
+              <svg class="ico" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              Edit
+            </button>
+            <button class="fm-pill-btn download" id="fm-btn-download" title="Download Selected (Shift+D)" disabled>
+              <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download
+            </button>
+            <button class="fm-pill-btn" id="fm-btn-copy" title="Copy Selected (Shift+C)" disabled>Copy</button>
+            <button class="fm-pill-btn" id="fm-btn-move" title="Move Selected (Shift+M)" disabled>Move</button>
+            <button class="fm-pill-btn del" id="fm-btn-delete" title="Delete Selected (Delete)" disabled>
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+              Delete
+            </button>
+          </div>
+        </div>
+
+        <div class="fm-workspace" id="fm-workspace">
+          <div class="fm-container" id="fm-container">
+            <div class="table-wrap" id="fm-list-wrap">
+              <table class="fm-table">
+                <thead>
+                  <tr>
+                    <th style="width:36px"><input type="checkbox" id="fm-select-all" /></th>
+                    <th class="sortable" data-sort="name">NAME <span class="sort-ind" id="sort-name">↑</span></th>
+                    <th class="sortable" data-sort="ext">EXTENSION <span class="sort-ind" id="sort-ext">↕</span></th>
+                    <th class="sortable" data-sort="size">SIZE <span class="sort-ind" id="sort-size">↕</span></th>
+                    <th class="sortable" data-sort="modified">MODIFIED <span class="sort-ind" id="sort-modified">↕</span></th>
+                    <th>MODE</th>
+                    <th>ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody id="fm-tbody"></tbody>
+              </table>
+            </div>
+            <div class="fm-grid hidden" id="fm-grid-wrap"></div>
+          </div>
+        </div>
+
+        <div class="fm-statusbar">
+          <div class="fm-stat-pills">
+            <span class="fm-stat-pill"><b id="fm-stat-items">0</b> items</span>
+            <span class="fm-stat-pill"><b id="fm-stat-selected">0</b> selected</span>
+          </div>
+          <span class="fm-stat-pill" id="fm-stat-path">/root</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="fm-ctx-menu" class="fm-ctx-menu hidden"></div>
+  </section>
+
+  <script src="/static/js/filemanager.js?v=20261214"></script>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      let csrfToken = null;
+      const savedTheme = localStorage.getItem("cp_theme") || "dark";
+      document.documentElement.setAttribute("data-theme", savedTheme);
+
+      function toast(msg) {
+        const el = document.createElement("div");
+        el.className = "toast"; el.textContent = msg;
+        $("toast-container").appendChild(el);
+        setTimeout(() => el.remove(), 3200);
+      }
+      function fmtBytes(b) {
+        if (!b || b <= 0) return "0 B";
+        const u = ["B", "KB", "MB", "GB", "TB"];
+        const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+        return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + " " + u[i];
+      }
+      function showModal(title, htmlBody, buttons) {
+        $("modal-title").textContent = title;
+        $("modal-body").innerHTML = htmlBody;
+        const f = $("modal-footer"); f.innerHTML = "";
+        buttons.forEach((b) => {
+          const btn = document.createElement("button");
+          btn.className = "btn " + (b.cls || ""); btn.textContent = b.label;
+          btn.onclick = () => b.onClick && b.onClick();
+          f.appendChild(btn);
+        });
+        $("modal-backdrop").classList.remove("hidden");
+      }
+      function closeModal() { $("modal-backdrop").classList.add("hidden"); }
+      $("modal-close").onclick = closeModal;
+
+      async function api(url, opts = {}) {
+        const headers = Object.assign({}, opts.headers || {});
+        if (csrfToken && ["POST", "PUT", "DELETE", "PATCH"].includes((opts.method || "GET").toUpperCase())) {
+          headers["X-CSRF-Token"] = csrfToken;
+        }
+        const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+        if (res.status === 401) { location.href = "/"; throw new Error("Sesi berakhir"); }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+        return data;
+      }
+
+      async function boot() {
+        const st = await fetch("/api/auth/status", { credentials: "same-origin" }).then((r) => r.json());
+        if (!st.authenticated) { location.href = "/"; return; }
+        csrfToken = st.csrf_token;
+        window.FM.init({ api, toast, fmtBytes, showModal, closeModal });
+        const qp = new URLSearchParams(location.search).get("path");
+        window.FM.load(qp || localStorage.getItem("cp_file_path") || "/root");
+      }
+      boot();
+    })();
+  </script>
+</body>
+</html>

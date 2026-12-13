@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>cPanel — Rust Server Administrator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/xterm.css" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214" />
+</head>
+<body>
+  <div id="toast-container"></div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Konfirmasi</h3>
+        <button id="modal-close" class="btn-icon" aria-label="Tutup">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- LOGIN VIEW (Jupiter Clean Style) -->
+  <main id="login-view" class="login-container hidden">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="cp-badge">cP</span>
+        <div>
+          <h1>Rust cPanel</h1>
+          <p class="muted">Server Control Panel — Ubuntu Proot</p>
+        </div>
+      </div>
+      <div id="login-unconfigured" class="alert warn hidden">
+        Admin belum dibuat. Jalankan <code>./target/release/rust-panel --setup</code> di server.
+      </div>
+      <form id="login-form">
+        <label>Username
+          <input type="text" id="login-user" autocomplete="username" required value="admin" />
+        </label>
+        <label>Password
+          <input type="password" id="login-pass" autocomplete="current-password" required />
+        </label>
+        <label>Kode 2FA TOTP <span class="muted">(opsional jika aktif)</span>
+          <input type="text" id="login-totp" inputmode="numeric" maxlength="6" placeholder="123456" />
+        </label>
+        <div id="login-error" class="alert error hidden"></div>
+        <button type="submit" class="btn primary full-width">Masuk ke cPanel</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- DASHBOARD SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Left Rail (Ezyro Jupiter Dark Style, Collapsible) -->
+    <aside class="sidebar" id="main-sidebar">
+      <div class="brand">
+        <span class="cp-badge small">cP</span>
+        <span class="brand-text">Rust cPanel</span>
+      </div>
+      <nav class="side-nav">
+        <button class="nav-btn active" data-tab="tools" title="Tools">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span class="nav-label">Tools</span>
+        </button>
+        <a class="nav-btn" href="/filemanager" target="_blank" rel="noopener" title="Online File Manager (New Tab)" style="text-decoration:none">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="nav-label">Online File Manager</span>
+        </a>
+        <button class="nav-btn" data-tab="domains" title="Domains &amp; DNS">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+          <span class="nav-label">Domains &amp; DNS</span>
+        </button>
+        <button class="nav-btn" data-tab="software" title="App Installer">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          <span class="nav-label">App Installer</span>
+        </button>
+        <button class="nav-btn" data-tab="terminal" title="Terminal">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span class="nav-label">Terminal</span>
+        </button>
+        <button class="nav-btn" data-tab="settings" title="Account Settings">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label">Account Settings</span>
+        </button>
+      </nav>
+      <div class="side-footer">
+        <div class="side-user-wrap">
+          <button id="btn-logout" class="btn danger small">Keluar</button>
+        </div>
+        <button id="btn-sidebar-collapse" class="side-collapse-btn" title="Collapse Sidebar">«</button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <!-- Top Header Bar (Ezyro Jupiter Style) -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-back-tools" class="btn small hidden">← Tools</button>
+          <div class="topbar-title" id="topbar-title">Tools</div>
+        </div>
+        <div class="topbar-right">
+          <div class="topbar-search-wrap">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="tools-search" placeholder="Search Tools (/)" />
+          </div>
+          <div class="topbar-actions">
+            <span id="alert-badge" class="badge warn-badge hidden">Alert</span>
+            <span id="ws-status" class="dot offline" title="Status Live Metrics"></span>
+            <button class="icon-circle-btn" id="btn-notif" title="Audit &amp; Alerts">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </button>
+            <button class="user-pill-btn" id="btn-user-pill" title="Account Settings">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <span id="sidebar-user">admin</span>
+            </button>
+            <button id="btn-logout-mobile" class="btn danger small mobile-only">Keluar</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="content" id="main-content">
+        <!-- TAB: TOOLS HOME (Ezyro Jupiter Dark Style + Right General Info / Statistics) -->
+        <section id="tab-tools" class="tab-panel active">
+          <h1 class="jupiter-page-title">Tools</h1>
+          <div class="jupiter-layout">
+            <div class="jupiter-main">
+              <!-- FILES -->
+              <div class="tool-group" data-group="Files">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                    Files
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <a class="tool-card" href="/filemanager" target="_blank" rel="noopener" style="text-decoration:none">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg>
+                    <span>Online File Manager</span>
+                  </a>
+                  <button class="tool-card" data-go="security">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><rect x="9" y="11" width="6" height="5" rx="1"/></svg>
+                    <span>Directory Privacy</span>
+                  </button>
+                  <button class="tool-card" data-go="diskusage">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    <span>Disk Space Usage</span>
+                  </button>
+                  <button class="tool-card" data-go="backups">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Backups &amp; Restore</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- DATABASES -->
+              <div class="tool-group" data-group="Databases">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    Databases
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="databases">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M12 12h9"/></svg>
+                    <span>SQLite Databases</span>
+                  </button>
+                  <button class="tool-card" data-go="databases">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    <span>SQL Query &amp; Export</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- DOMAINS -->
+              <div class="tool-group" data-group="Domains">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+                    Domains
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="domains">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/></svg>
+                    <span>Addon Domains</span>
+                  </button>
+                  <button class="tool-card" data-go="subdomains">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+                    <span>Sub Domains</span>
+                  </button>
+                  <button class="tool-card" data-go="redirects">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+                    <span>Redirects</span>
+                  </button>
+                  <button class="tool-card" data-go="dns">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                    <span>Cloudflare DNS &amp; Nginx</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- EMAIL -->
+              <div class="tool-group" data-group="Email">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                    Email
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="email">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    <span>SMTP Relay &amp; Test</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- METRICS -->
+              <div class="tool-group" data-group="Metrics">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                    Metrics
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="monitor">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    <span>Account Statistics</span>
+                  </button>
+                  <button class="tool-card" data-go="overview">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="1"/><rect x="2" y="14" width="20" height="7" rx="1"/></svg>
+                    <span>Server Information</span>
+                  </button>
+                  <button class="tool-card" data-go="network">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                    <span>Ports &amp; Live Logs</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- SECURITY -->
+              <div class="tool-group" data-group="Security">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    Security
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="security">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>SSL / TLS Manager</span>
+                  </button>
+                  <button class="tool-card" data-go="security">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                    <span>IP Blocker</span>
+                  </button>
+                  <button class="tool-card" data-go="security">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                    <span>SSH Access Keys</span>
+                  </button>
+                  <button class="tool-card" data-go="settings">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                    <span>Audit &amp; 2FA Log</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- SOFTWARE & ADVANCED -->
+              <div class="tool-group" data-group="Software &amp; Advanced">
+                <div class="tool-group-hdr">
+                  <span class="tool-group-title">
+                    <svg class="ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    Software &amp; Advanced
+                  </span>
+                  <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+                </div>
+                <div class="tool-grid">
+                  <button class="tool-card" data-go="terminal">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    <span>Terminal Full Access</span>
+                  </button>
+                  <button class="tool-card" data-go="software">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                    <span>Rust &amp; App Installer</span>
+                  </button>
+                  <button class="tool-card" data-go="processes">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>
+                    <span>Process Manager</span>
+                  </button>
+                  <button class="tool-card" data-go="packages">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                    <span>APT / PIP / NPM</span>
+                  </button>
+                  <button class="tool-card" data-go="software">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    <span>Cron Jobs</span>
+                  </button>
+                  <button class="tool-card" data-go="errorpages">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    <span>Error Pages (404 / 500)</span>
+                  </button>
+                  <button class="tool-card" data-go="settings">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33"/></svg>
+                    <span>Account Settings &amp; 2FA</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Sidebar: General Information & Statistics -->
+            <aside class="jupiter-aside">
+              <div class="card">
+                <h3>General Information</h3>
+                <div id="aside-general" class="aside-body spec-grid single-col">Memuat...</div>
+              </div>
+              <div class="card">
+                <h3>Statistics</h3>
+                <div id="aside-stats" class="aside-body">Memuat...</div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- TAB: OVERVIEW -->
+        <section id="tab-overview" class="tab-panel">
+          <div class="panel-actions">
+            <button id="btn-copy-spec" class="btn primary">📋 Copy Spec</button>
+            <button id="btn-refresh-overview" class="btn">🔄 Muat Ulang</button>
+          </div>
+          <div class="grid cards-4" id="overview-kpis"></div>
+          <div class="card">
+            <h3>Spesifikasi Sistem</h3>
+            <div id="overview-specs" class="spec-grid">Memuat...</div>
+          </div>
+          <div class="card">
+            <h3>Runtime &amp; Webserver Terpasang</h3>
+            <div id="overview-runtimes" class="spec-grid">Memuat...</div>
+          </div>
+        </section>
+
+        <!-- TAB: MONITORING -->
+        <section id="tab-monitor" class="tab-panel">
+          <div id="monitor-alerts"></div>
+          <div class="grid cards-4" id="monitor-cards"></div>
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>Riwayat CPU (%)</h3>
+              <div class="chart-box"><canvas id="chart-cpu"></canvas></div>
+              <div id="cpu-cores" class="cores-grid"></div>
+            </div>
+            <div class="card">
+              <h3>Riwayat RAM &amp; Swap (%)</h3>
+              <div class="chart-box"><canvas id="chart-ram"></canvas></div>
+              <div id="ram-detail" class="muted small-text"></div>
+            </div>
+          </div>
+          <div class="grid cards-2">
+            <div class="card"><h3>Disk &amp; I/O</h3><div id="disk-list"></div></div>
+            <div class="card"><h3>Jaringan</h3><div id="net-list"></div></div>
+          </div>
+        </section>
+
+        <!-- TAB: PROSES -->
+        <section id="tab-processes" class="tab-panel">
+          <div class="toolbar-row">
+            <input type="search" id="proc-search" placeholder="Cari nama / PID / command..." />
+            <select id="proc-sort">
+              <option value="cpu">Urut: CPU%</option>
+              <option value="ram">Urut: RAM%</option>
+              <option value="pid">Urut: PID</option>
+              <option value="name">Urut: Nama</option>
+            </select>
+            <button id="btn-proc-tree" class="btn">🌳 Mode Pohon</button>
+            <button id="btn-proc-refresh" class="btn">🔄</button>
+          </div>
+          <div class="card table-wrap">
+            <table class="data-table">
+              <thead><tr><th>PID</th><th>Nama</th><th>User</th><th>CPU%</th><th>RAM%</th><th>Status</th><th>Aksi</th></tr></thead>
+              <tbody id="proc-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB: TERMINAL -->
+        <section id="tab-terminal" class="tab-panel">
+          <div class="term-tabs-bar">
+            <div id="term-tabs" class="term-tabs"></div>
+            <button id="btn-term-new" class="btn primary small">+ Tab</button>
+            <select id="term-font-size">
+              <option value="11">11px</option>
+              <option value="13" selected>13px</option>
+              <option value="15">15px</option>
+              <option value="17">17px</option>
+            </select>
+            <select id="term-theme">
+              <option value="dark">Gelap</option>
+              <option value="light">Terang</option>
+            </select>
+          </div>
+          <div class="quick-cmds-bar" id="quick-cmds-bar"></div>
+          <div id="xterm-container" class="xterm-box"></div>
+          <div class="mobile-keys-bar" id="mobile-keys-bar">
+            <button class="key-btn" data-mod="ctrl">CTRL</button>
+            <button class="key-btn" data-mod="alt">ALT</button>
+            <button class="key-btn" data-key="\t">TAB</button>
+            <button class="key-btn" data-key="\x1b">ESC</button>
+            <button class="key-btn" data-key="\x1b[A">▲</button>
+            <button class="key-btn" data-key="\x1b[B">▼</button>
+            <button class="key-btn" data-key="\x1b[D">◀</button>
+            <button class="key-btn" data-key="\x1b[C">▶</button>
+            <button class="key-btn" data-key="\x1b[H">Home</button>
+            <button class="key-btn" data-key="\x1b[F">End</button>
+            <button class="key-btn" data-key="\x1b[5~">PgUp</button>
+            <button class="key-btn" data-key="\x1b[6~">PgDn</button>
+            <button class="key-btn" data-key="|">|</button>
+            <button class="key-btn" data-key="~">~</button>
+            <button class="key-btn" data-key="/">/</button>
+            <button class="key-btn" data-key="-">-</button>
+          </div>
+        </section>
+
+        <!-- Online File Manager is now a dedicated standalone full-screen page at /filemanager -->
+
+        <!-- TAB: SUB DOMAINS (Dedicated Ezyro Page) -->
+        <section id="tab-subdomains" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+              <div>
+                <h2>Sub Domains</h2>
+                <p class="muted">Buat subdomain baru dengan direktori web otomatis, Nginx VirtualHost, dan Cloudflare Tunnel DNS 1-klik.</p>
+              </div>
+            </div>
+            <button class="btn small" onclick="switchTab('domains')">Addon Domains →</button>
+          </div>
+          <div class="card">
+            <h3>Create a Subdomain</h3>
+            <div class="form-stack">
+              <div class="grid cards-2">
+                <label>Subdomain
+                  <input type="text" id="sub-prefix" placeholder="blog / api / app" />
+                </label>
+                <label>Domain Induk
+                  <select id="sub-base">
+                    <option value="danuseptiadi.my.id">.danuseptiadi.my.id</option>
+                  </select>
+                </label>
+              </div>
+              <div class="grid cards-3">
+                <label>Mode
+                  <select id="sub-mode">
+                    <option value="static">Static HTML (/var/www/...)</option>
+                    <option value="proxy">Reverse Proxy (Rust / Node / App)</option>
+                  </select>
+                </label>
+                <label>Port App (jika Proxy) <input type="number" id="sub-proxy-port" value="3000" /></label>
+                <label>Listen Port Nginx <input type="number" id="sub-listen-port" value="8081" /></label>
+              </div>
+              <div class="panel-actions" style="margin-bottom:8px">
+                <label class="checkbox-inline"><input type="checkbox" id="sub-auto-cf" checked /> Auto-create Cloudflare Tunnel DNS (HTTPS langsung aktif)</label>
+                <label class="checkbox-inline"><input type="checkbox" id="sub-hosts" checked /> Tambah ke /etc/hosts lokal</label>
+              </div>
+              <div>
+                <button id="btn-sub-create" class="btn primary">+ Create Subdomain</button>
+                <span id="sub-tunnel-hint" class="muted small-text" style="margin-left:10px"></span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Current Subdomains</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Subdomain</th><th>Document Root</th><th>Mode</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="sub-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: ADDON DOMAINS (Dedicated Ezyro Page) -->
+        <section id="tab-domains" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+              <div>
+                <h2>Addon Domains</h2>
+                <p class="muted">Tambahkan domain utama atau addon domain baru beserta VirtualHost Nginx dan folder web root.</p>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn small" onclick="switchTab('subdomains')">Sub Domains →</button>
+              <button class="btn small" onclick="switchTab('dns')">Cloudflare DNS →</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Create an Addon Domain</h3>
+            <div class="form-stack">
+              <label>New Domain Name <input type="text" id="dom-name" placeholder="domainbaru.my.id" /></label>
+              <div class="grid cards-3">
+                <label>Mode
+                  <select id="dom-mode">
+                    <option value="static">Static HTML (/var/www/...)</option>
+                    <option value="proxy">Reverse Proxy (Rust / Node / App)</option>
+                  </select>
+                </label>
+                <label>Port App (jika Proxy) <input type="number" id="dom-proxy-port" value="3000" /></label>
+                <label>Listen Port Nginx <input type="number" id="dom-listen-port" value="8081" /></label>
+              </div>
+              <div class="panel-actions" style="margin-bottom:8px">
+                <label class="checkbox-inline"><input type="checkbox" id="dom-auto-cf" checked /> Auto-create Cloudflare DNS</label>
+                <label class="checkbox-inline"><input type="checkbox" id="dom-hosts" checked /> Tambah ke /etc/hosts lokal</label>
+              </div>
+              <div>
+                <button id="btn-dom-create" class="btn primary">+ Add Domain</button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Current Domains</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Domain</th><th>Document Root</th><th>Mode</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="dom-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: REDIRECTS (Dedicated Ezyro Page) -->
+        <section id="tab-redirects" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              <div>
+                <h2>Redirects</h2>
+                <p class="muted">Arahkan URL tertentu ke alamat tujuan dengan kode 301 (Permanent) atau 302 (Temporary).</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Add a Redirect</h3>
+            <div class="form-stack">
+              <div class="grid cards-2">
+                <label>Source Path <input type="text" id="red-src" placeholder="/old-page" /></label>
+                <label>Type
+                  <select id="red-code">
+                    <option value="301">301 — Permanent</option>
+                    <option value="302">302 — Temporary</option>
+                  </select>
+                </label>
+              </div>
+              <label>Redirects to (Target URL) <input type="text" id="red-target" placeholder="https://danuseptiadi.my.id/new-page" /></label>
+              <button id="btn-red-add" class="btn primary">+ Add Redirect</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Current Redirects</h3>
+            <div id="redirects-list"></div>
+            <p class="muted small-text">Snippet otomatis Nginx: <code>include /etc/nginx/snippets/rustpanel_redirects.conf;</code></p>
+          </div>
+        </section>
+
+        <!-- TAB: CLOUDFLARE DNS & NGINX (Dedicated Page) -->
+        <section id="tab-dns" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+              <div>
+                <h2>Cloudflare DNS &amp; Nginx VirtualHost</h2>
+                <p class="muted">Kelola DNS records langsung via API Cloudflare dan edit file konfigurasi Nginx.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Cloudflare DNS Manager</h3>
+            <div class="toolbar-row">
+              <input type="password" id="cf-token" placeholder="Cloudflare API Token" />
+              <input type="text" id="cf-zone" placeholder="Zone ID" />
+              <button id="btn-cf-save" class="btn">Simpan</button>
+              <button id="btn-cf-load" class="btn blue">Muat DNS</button>
+            </div>
+            <div class="toolbar-row">
+              <select id="cf-type"><option>CNAME</option><option>A</option><option>TXT</option></select>
+              <input type="text" id="cf-name" placeholder="sub.danuseptiadi.my.id" />
+              <input type="text" id="cf-content" placeholder="Target / IP" />
+              <label class="checkbox-inline"><input type="checkbox" id="cf-proxied" checked /> Proxied</label>
+              <button id="btn-cf-add" class="btn primary">+ DNS</button>
+            </div>
+            <div class="table-wrap" id="cf-records-wrap"></div>
+          </div>
+          <div class="card">
+            <h3>Nginx VirtualHost Config</h3>
+            <div id="nginx-status" class="muted small-text"></div>
+            <div id="nginx-sites-list" class="panel-actions" style="margin-top:8px"></div>
+            <div class="form-stack">
+              <label>Site Name <input type="text" id="nginx-site-name" placeholder="danuseptiadi.my.id" /></label>
+              <textarea id="nginx-site-content" rows="8"></textarea>
+              <label class="checkbox-inline"><input type="checkbox" id="nginx-site-enable" checked /> Aktifkan site</label>
+              <button id="btn-nginx-save" class="btn primary">Simpan Config Nginx</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: DISK SPACE USAGE (Ezyro Style) -->
+        <section id="tab-diskusage" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+              <div>
+                <h2>Disk Space Usage</h2>
+                <p class="muted">Analisis ukuran direktori secara real-time (100% Pure Rust) dan buka langsung di File Manager.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="toolbar-row">
+              <button class="btn small du-quick" data-du="/var/www">/var/www</button>
+              <button class="btn small du-quick" data-du="/root">/root</button>
+              <button class="btn small du-quick" data-du="/etc/nginx">/etc/nginx</button>
+              <button class="btn small du-quick" data-du="/var/log">/var/log</button>
+              <input type="text" id="du-path" value="/var/www" placeholder="/var/www" />
+              <button id="btn-du-scan" class="btn primary">Scan Disk</button>
+            </div>
+            <div id="du-summary" class="muted small-text" style="margin-bottom:12px"></div>
+            <div id="du-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB: CUSTOM ERROR PAGES (Ezyro Style) -->
+        <section id="tab-errorpages" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <div>
+                <h2>Custom Error Pages</h2>
+                <p class="muted">Sesuaikan halaman HTML error 400, 401, 403, 404, 500, dan 503 untuk Nginx.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="panel-actions" id="err-code-btns">
+              <button class="btn small primary err-code-btn" data-code="404">404 Not Found</button>
+              <button class="btn small err-code-btn" data-code="403">403 Forbidden</button>
+              <button class="btn small err-code-btn" data-code="500">500 Server Error</button>
+              <button class="btn small err-code-btn" data-code="503">503 Unavailable</button>
+              <button class="btn small err-code-btn" data-code="400">400 Bad Request</button>
+              <button class="btn small err-code-btn" data-code="401">401 Unauthorized</button>
+            </div>
+            <div id="err-page-meta" class="muted small-text" style="margin-bottom:8px"></div>
+            <textarea id="err-page-html" rows="12"></textarea>
+            <div class="panel-actions" style="margin-top:10px">
+              <button id="btn-err-save" class="btn primary">Simpan Error Page</button>
+              <span class="muted small-text">Snippet Nginx: <code>include /etc/nginx/snippets/rustpanel_errors.conf;</code></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: DATABASES (SQLite) -->
+        <section id="tab-databases" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+              <div>
+                <h2>SQLite Databases &amp; Query Manager</h2>
+                <p class="muted">Scan database lokal, buat DB baru, jelajahi tabel, jalankan query SQL, dan export file .db.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="panel-actions">
+              <button id="btn-sql-scan" class="btn">Scan DB (.db/.sqlite)</button>
+              <button id="btn-sql-create" class="btn primary">+ Buat DB Baru</button>
+              <button id="btn-sql-export" class="btn blue">Export .db</button>
+            </div>
+            <div id="sql-scanned-list" class="panel-actions"></div>
+            <div class="toolbar-row">
+              <input type="text" id="sql-db-path" placeholder="/root/app/data.db" value="/root/rust-panel/data/test.db" />
+              <button id="btn-sql-tables" class="btn primary">Buka DB</button>
+            </div>
+            <div id="sql-tables-list" class="panel-actions"></div>
+            <textarea id="sql-query-input" rows="5">SELECT sqlite_version();</textarea>
+            <div class="panel-actions" style="margin-top:8px">
+              <button id="btn-sql-run" class="btn blue">Jalankan SQL</button>
+            </div>
+            <div class="table-wrap" id="sql-result-wrap"></div>
+          </div>
+        </section>
+
+        <!-- TAB: BACKUPS -->
+        <section id="tab-backups" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <div>
+                <h2>Backups &amp; Restore</h2>
+                <p class="muted">Buat cadangan konfigurasi &amp; data panel 1-klik, unduh arsip, atau hapus backup lama.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="panel-actions">
+              <button id="btn-backup-create" class="btn primary">+ Buat Backup Sekarang</button>
+            </div>
+            <div id="backups-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB: EMAIL / SMTP -->
+        <section id="tab-email" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              <div>
+                <h2>Email &amp; SMTP Relay</h2>
+                <p class="muted">Konfigurasi server SMTP untuk pengiriman notifikasi dan pengujian email keluar.</p>
+              </div>
+            </div>
+          </div>
+          <div class="card" style="max-width:720px">
+            <div class="form-stack">
+              <div class="grid cards-2">
+                <label>SMTP Host <input type="text" id="smtp-host" placeholder="smtp.gmail.com" /></label>
+                <label>Port <input type="number" id="smtp-port" value="465" /></label>
+              </div>
+              <div class="grid cards-2">
+                <label>Username <input type="text" id="smtp-user" placeholder="email@gmail.com" /></label>
+                <label>Password / App Pass <input type="password" id="smtp-pass" /></label>
+              </div>
+              <div class="grid cards-2">
+                <label>From <input type="text" id="smtp-from" /></label>
+                <label>To (Tujuan) <input type="text" id="smtp-to" /></label>
+              </div>
+              <div class="panel-actions">
+                <button id="btn-smtp-save" class="btn">Simpan SMTP</button>
+                <button id="btn-smtp-test" class="btn primary">Test Kirim Email</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: SECURITY (SSL/TLS, IP Blocker, SSH Keys) -->
+        <section id="tab-security" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <div>
+                <h2>Security — SSL/TLS, IP Blocker &amp; SSH Keys</h2>
+                <p class="muted">Kelola sertifikat SSL/HTTPS, blokir alamat IP di Nginx, dan atur kunci SSH publik.</p>
+              </div>
+            </div>
+          </div>
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>SSL / TLS Manager</h3>
+              <div class="toolbar-row">
+                <input type="text" id="ssl-domain" placeholder="Domain (mis. danuseptiadi.my.id)" />
+                <input type="number" id="ssl-port" value="8443" placeholder="SSL Port" />
+                <button id="btn-ssl-self" class="btn">Self-Signed SSL</button>
+              </div>
+              <div class="toolbar-row">
+                <input type="email" id="ssl-email" placeholder="Email untuk Let's Encrypt Certbot" />
+                <button id="btn-ssl-certbot" class="btn primary">Certbot SSL</button>
+              </div>
+              <hr class="sep" />
+              <h3>IP Blocker (Nginx)</h3>
+              <textarea id="ipblock-text" rows="4" placeholder="1.2.3.4 (satu IP per baris)"></textarea>
+              <button id="btn-ipblock-save" class="btn primary small" style="margin-top:8px">Simpan IP Blocklist</button>
+            </div>
+
+            <div class="card">
+              <h3>Directory Privacy (Password-Protected Folders)</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label>URL Path <input type="text" id="priv-path" placeholder="/admin" /></label>
+                  <label>Label Prompt <input type="text" id="priv-label" placeholder="Restricted Area" /></label>
+                </div>
+                <div class="grid cards-2">
+                  <label>Username <input type="text" id="priv-user" placeholder="admin" /></label>
+                  <label>Password <input type="password" id="priv-pass" placeholder="Kata sandi" /></label>
+                </div>
+                <button id="btn-priv-add" class="btn primary">+ Proteksi Direktori</button>
+              </div>
+              <div id="priv-list" style="margin-top:10px"></div>
+              <p class="muted small-text">Snippet Nginx: <code>include /etc/nginx/snippets/rustpanel_privacy.conf;</code></p>
+              <hr class="sep" />
+              <h3>SSH Access Keys (~/.ssh/authorized_keys)</h3>
+              <div class="toolbar-row">
+                <input type="text" id="ssh-new-key" placeholder="ssh-ed25519 AAAA..." />
+                <button id="btn-ssh-add" class="btn primary">+ SSH Key</button>
+              </div>
+              <pre id="ssh-keys-list" class="log-box" style="max-height:180px"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: SOFTWARE & ADVANCED (Apps, Stack Installer, Cron) -->
+        <section id="tab-software" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+              <div>
+                <h2>Software &amp; Advanced — Apps, Stack Installer &amp; Cron</h2>
+                <p class="muted">Deploy aplikasi Rust/Web, install stack 1-klik, dan jadwalkan tugas Cron Jobs.</p>
+              </div>
+            </div>
+          </div>
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>Rust / Web App Deployer</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label>ID App <input type="text" id="app-id" placeholder="myapi" /></label>
+                  <label>Nama <input type="text" id="app-name" placeholder="Rust API" /></label>
+                </div>
+                <label>Folder Project (Workdir) <input type="text" id="app-dir" placeholder="/root/myapi" /></label>
+                <div class="grid cards-2">
+                  <label>Command Jalankan <input type="text" id="app-cmd" placeholder="./target/release/myapi" /></label>
+                  <label>Port <input type="number" id="app-port" value="3000" /></label>
+                </div>
+                <button id="btn-app-save" class="btn primary">+ Simpan App</button>
+              </div>
+              <div id="apps-list" style="margin-top:12px"></div>
+            </div>
+
+            <div class="card">
+              <h3>1-Click Stack Installer (Softaculous Style)</h3>
+              <div class="panel-actions">
+                <button class="btn small" onclick="window.__instStack('nginx')">+ Nginx</button>
+                <button class="btn small" onclick="window.__instStack('certbot')">+ Certbot SSL</button>
+                <button class="btn small" onclick="window.__instStack('php-fpm')">+ PHP-FPM</button>
+                <button class="btn small" onclick="window.__instStack('nodejs')">+ Node.js</button>
+                <button class="btn primary small" onclick="window.__instStack('rust-axum-starter')">+ Rust Axum Starter</button>
+              </div>
+              <hr class="sep" />
+              <h3>Cron Jobs (Crontab)</h3>
+              <textarea id="cron-jobs-text" rows="6" placeholder="0 3 * * * /root/backup.sh"></textarea>
+              <button id="btn-cron-save" class="btn primary" style="margin-top:8px">Simpan Crontab</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-packages" class="tab-panel">
+          <div class="toolbar-row">
+            <button class="btn primary pkg-tab-btn" data-pkg="apt">APT / DPKG</button>
+            <button class="btn pkg-tab-btn" data-pkg="pip">Python PIP</button>
+            <button class="btn pkg-tab-btn" data-pkg="npm">NPM Global</button>
+            <span id="pkg-count" class="badge">0 paket</span>
+          </div>
+          <div class="toolbar-row">
+            <input type="search" id="pkg-search" placeholder="Cari paket terpasang..." />
+            <input type="text" id="pkg-install-name" placeholder="Nama paket baru untuk install..." />
+            <button id="btn-pkg-install" class="btn primary">Install</button>
+          </div>
+          <pre id="pkg-stream-log" class="log-box hidden"></pre>
+          <div class="card table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Paket</th><th>Versi</th><th>Aksi</th></tr></thead>
+              <tbody id="pkg-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="tab-network" class="tab-panel">
+          <div class="panel-actions">
+            <button id="btn-net-refresh" class="btn primary">🔄 Refresh Network &amp; Service</button>
+          </div>
+          <div class="card"><h3>Service (Non-Systemd)</h3><div id="services-list" class="services-grid"></div></div>
+          <div class="grid cards-2">
+            <div class="card table-wrap">
+              <h3>Port Listening</h3>
+              <table class="data-table"><thead><tr><th>Proto</th><th>Alamat</th><th>Proses</th></tr></thead><tbody id="listening-tbody"></tbody></table>
+            </div>
+            <div class="card table-wrap">
+              <h3>Koneksi Aktif</h3>
+              <table class="data-table"><thead><tr><th>Lokal</th><th>Remote</th><th>Status</th></tr></thead><tbody id="conn-tbody"></tbody></table>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Live Log Viewer (tail -f)</h3>
+            <div class="toolbar-row">
+              <select id="log-file-select"></select>
+              <input type="text" id="log-filter" placeholder="Filter teks..." />
+              <label class="checkbox-inline"><input type="checkbox" id="log-autoscroll" checked /> Auto-scroll</label>
+              <button id="btn-log-start" class="btn primary">Mulai</button>
+              <button id="btn-log-stop" class="btn danger">Stop</button>
+            </div>
+            <pre id="log-viewer" class="log-box"></pre>
+          </div>
+        </section>
+
+        <section id="tab-settings" class="tab-panel">
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>Konfigurasi Panel</h3>
+              <form id="settings-form" class="form-stack">
+                <label>Tema <select id="set-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+                <label>Interval Refresh (detik) <input type="number" id="set-interval" min="1" max="15" /></label>
+                <label>Timeout Sesi (menit) <input type="number" id="set-timeout" min="5" max="1440" /></label>
+                <label>Host Bind <input type="text" id="set-host" /></label>
+                <label>Port Server <input type="number" id="set-port" min="1024" max="65535" /></label>
+                <div class="grid cards-3">
+                  <label>CPU Warn % <input type="number" id="set-cpu-warn" /></label>
+                  <label>RAM Warn % <input type="number" id="set-ram-warn" /></label>
+                  <label>Disk Warn % <input type="number" id="set-disk-warn" /></label>
+                </div>
+                <label>Quick Commands (JSON) <textarea id="set-quick-cmds" rows="5"></textarea></label>
+                <label>Services (JSON) <textarea id="set-services" rows="5"></textarea></label>
+                <button type="submit" class="btn primary">💾 Simpan Pengaturan</button>
+              </form>
+            </div>
+            <div class="card">
+              <h3>Account Security — Ganti Password &amp; 2FA TOTP</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label>Password Saat Ini <input type="password" id="acc-cur-pass" /></label>
+                  <label>Password Baru (min 6) <input type="password" id="acc-new-pass" /></label>
+                </div>
+                <button id="btn-acc-pass" class="btn primary small">Ganti Password Admin</button>
+              </div>
+              <hr class="sep" />
+              <div class="panel-actions" style="justify-content:space-between">
+                <span>Status 2FA TOTP: <b id="acc-2fa-status">Memuat...</b></span>
+                <div>
+                  <button id="btn-acc-2fa-on" class="btn blue small">Aktifkan 2FA</button>
+                  <button id="btn-acc-2fa-off" class="btn danger small">Nonaktifkan 2FA</button>
+                </div>
+              </div>
+              <pre id="acc-2fa-secret" class="log-box hidden" style="margin-bottom:10px"></pre>
+              <hr class="sep" />
+              <h3>Utilitas &amp; Audit Log</h3>
+              <div class="panel-actions">
+                <button id="btn-clean-apt" class="btn">Bersihkan Cache APT</button>
+                <button id="btn-refresh-audit" class="btn">Muat Audit Log</button>
+              </div>
+              <div id="audit-list" class="audit-box"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <nav class="bottom-nav">
+        <button class="nav-btn active" data-tab="tools">🏠<span>Tools</span></button>
+        <button class="nav-btn" data-tab="domains">🌐<span>Domains</span></button>
+        <button class="nav-btn" data-tab="terminal">💻<span>Terminal</span></button>
+        <a class="nav-btn" href="/filemanager" target="_blank" rel="noopener" style="text-decoration:none">📁<span>Files</span></a>
+        <button class="nav-btn" id="btn-more-menu">☰<span>Lainnya</span></button>
+      </nav>
+    </div>
+  </div>
+
+  <div id="more-drawer" class="more-drawer hidden">
+    <div class="more-sheet">
+      <button class="nav-btn" data-tab="overview">📊 Spesifikasi Sistem</button>
+      <button class="nav-btn" data-tab="monitor">📈 Monitoring Grafik</button>
+      <button class="nav-btn" data-tab="processes">⚙️ Manajemen Proses</button>
+      <button class="nav-btn" data-tab="packages">📦 Paket (APT / PIP / NPM)</button>
+      <button class="nav-btn" data-tab="network">🌐 Network, Service &amp; Log</button>
+      <button class="nav-btn" data-tab="settings">🛠️ Pengaturan &amp; Audit</button>
+      <button id="btn-close-more" class="btn full-width">Tutup</button>
+    </div>
+  </div>
+
+  <script src="/static/js/chart.umd.min.js"></script>
+  <script src="/static/js/xterm.min.js"></script>
+  <script src="/static/js/xterm-addon-fit.min.js"></script>
+  <script src="/static/js/app.js?v=20261214"></script>
+</body>
+</html>

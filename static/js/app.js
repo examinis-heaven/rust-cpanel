@@ -1,0 +1,671 @@
+(() => {
+  const state = {
+    csrfToken: null, config: null, overview: null, metricsWs: null, logWs: null,
+    cpuChart: null, ramChart: null, histLabels: [], histCpu: [], histRam: [], histSwap: [],
+    procList: [], procTreeMode: false,
+    currentPath: localStorage.getItem("cp_file_path") || "/root",
+    pkgType: localStorage.getItem("cp_pkg_type") || "apt",
+    pkgItems: [],
+    termTabs: [], activeTermId: null, modCtrl: false, modAlt: false,
+  };
+  const $ = (id) => document.getElementById(id);
+  const wsProto = () => (location.protocol === "https:" ? "wss:" : "ws:");
+
+  function toast(msg) {
+    const el = document.createElement("div");
+    el.className = "toast"; el.textContent = msg;
+    $("toast-container").appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+  function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+    return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + " " + u[i];
+  }
+  function fmtUptime(s) {
+    return `${Math.floor(s/86400)}h ${Math.floor((s%86400)/3600)}j ${Math.floor((s%3600)/60)}m`;
+  }
+  async function api(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.csrfToken && ["POST", "PUT", "DELETE", "PATCH"].includes((opts.method || "GET").toUpperCase())) {
+      headers["X-CSRF-Token"] = state.csrfToken;
+    }
+    const res = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+    if (res.status === 401) { showLogin(); throw new Error("Sesi berakhir"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+    return data;
+  }
+  function showModal(title, htmlBody, buttons) {
+    $("modal-title").textContent = title;
+    $("modal-body").innerHTML = htmlBody;
+    const f = $("modal-footer"); f.innerHTML = "";
+    buttons.forEach((b) => {
+      const btn = document.createElement("button");
+      btn.className = "btn " + (b.cls || ""); btn.textContent = b.label;
+      btn.onclick = () => b.onClick && b.onClick();
+      f.appendChild(btn);
+    });
+    $("modal-backdrop").classList.remove("hidden");
+  }
+  function closeModal() { $("modal-backdrop").classList.add("hidden"); }
+  $("modal-close").onclick = closeModal;
+
+  function showLogin() {
+    $("app-shell").classList.add("hidden");
+    $("login-view").classList.remove("hidden");
+    if (state.metricsWs) state.metricsWs.close();
+  }
+  async function checkAuth() {
+    const st = await fetch("/api/auth/status", { credentials: "same-origin" }).then((r) => r.json());
+    if (!st.configured) $("login-unconfigured").classList.remove("hidden");
+    if (st.authenticated) {
+      state.csrfToken = st.csrf_token;
+      $("sidebar-user").textContent = st.username;
+      $("login-view").classList.add("hidden");
+      $("app-shell").classList.remove("hidden");
+      await initApp();
+    } else showLogin();
+  }
+  $("login-form").onsubmit = async (e) => {
+    e.preventDefault(); $("login-error").classList.add("hidden");
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value, totp: $("login-totp").value.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Gagal masuk");
+      state.csrfToken = data.csrf_token; $("sidebar-user").textContent = data.username;
+      $("login-view").classList.add("hidden"); $("app-shell").classList.remove("hidden");
+      await initApp();
+    } catch (err) { $("login-error").textContent = err.message; $("login-error").classList.remove("hidden"); }
+  };
+  async function doLogout() { try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {} location.reload(); }
+  $("btn-logout").onclick = doLogout; $("btn-logout-mobile").onclick = doLogout;
+
+  function switchTab(tab, updateHash = true) {
+    if (tab === "files") { window.open("/filemanager", "_blank", "noopener"); return; }
+    if (tab === "cpanel") tab = "domains";
+    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
+    if (!validTabs.includes(tab)) tab = "tools";
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    const panel = $(`tab-${tab}`); if (panel) panel.classList.add("active");
+    const titles = {
+      tools: "Tools", overview: "Server Specs", monitor: "Monitoring Real-Time", processes: "Process Manager",
+      terminal: "Terminal Full Access", files: "Online File Manager",
+      domains: "Addon Domains", subdomains: "Sub Domains", redirects: "Redirects", dns: "Cloudflare DNS & Nginx",
+      databases: "SQLite Databases", backups: "Backups & Restore",
+      email: "Email & SMTP Relay", security: "Security & SSL", software: "Apps, Stack Installer & Cron",
+      diskusage: "Disk Space Usage", errorpages: "Custom Error Pages",
+      packages: "Package Manager", network: "Network & Logs", settings: "Account Settings",
+    };
+    $("topbar-title").textContent = titles[tab] || tab;
+    $("btn-back-tools").classList.toggle("hidden", tab === "tools");
+    $("main-content")?.classList.toggle("fm-full-mode", tab === "files");
+    $("more-drawer").classList.add("hidden");
+    localStorage.setItem("cp_tab", tab);
+    if (updateHash && location.hash !== `#${tab}`) {
+      history.replaceState(null, "", `#${tab}`);
+    }
+    if (tab === "processes") loadProcesses();
+    if (["domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software"].includes(tab)) loadCpanel();
+    if (tab === "diskusage") loadDiskUsage();
+    if (tab === "errorpages") loadErrorPage(state.errCode || "404");
+    if (tab === "packages") loadPackages(state.pkgType);
+    if (tab === "network") loadNetwork();
+    if (tab === "settings") { loadSettings(); loadAudit(); loadAccountInfo(); }
+    if (tab === "terminal") initTerminalTabIfEmpty();
+  }
+  window.switchTab = switchTab;
+  window.addEventListener("hashchange", () => {
+    const h = location.hash.replace(/^#/, "");
+    if (h) switchTab(h, false);
+  });
+  document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  document.querySelectorAll(".tool-card[data-go]").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.go)));
+  $("btn-back-tools").onclick = () => switchTab("tools");
+  if ($("btn-notif")) $("btn-notif").onclick = () => switchTab("settings");
+  if ($("btn-user-pill")) $("btn-user-pill").onclick = () => switchTab("settings");
+
+  // Collapsible Left Sidebar (Ezyro << button)
+  const mainSidebar = $("main-sidebar");
+  const collapseBtn = $("btn-sidebar-collapse");
+  if (mainSidebar && collapseBtn) {
+    if (localStorage.getItem("cp_side_collapsed") === "1") {
+      mainSidebar.classList.add("collapsed");
+      collapseBtn.textContent = "»";
+    }
+    collapseBtn.onclick = () => {
+      const col = mainSidebar.classList.toggle("collapsed");
+      collapseBtn.textContent = col ? "»" : "«";
+      localStorage.setItem("cp_side_collapsed", col ? "1" : "0");
+    };
+  }
+
+  // Collapsible Tool Category Cards (Ezyro ^ chevron)
+  document.querySelectorAll(".tool-group-hdr").forEach((hdr) => {
+    hdr.onclick = () => hdr.closest(".tool-group")?.classList.toggle("collapsed");
+  });
+
+  // Global "/" shortcut to focus Search Tools when on Tools tab
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && $("tab-tools")?.classList.contains("active") && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      $("tools-search")?.focus();
+    }
+  });
+  $("tools-search").oninput = () => {
+    const q = $("tools-search").value.toLowerCase().trim();
+    document.querySelectorAll(".tool-group").forEach((grp) => {
+      let visible = 0;
+      grp.querySelectorAll(".tool-card").forEach((c) => {
+        const show = !q || c.textContent.toLowerCase().includes(q) || (grp.dataset.group || "").toLowerCase().includes(q);
+        c.classList.toggle("hidden", !show);
+        if (show) visible++;
+      });
+      grp.classList.toggle("hidden", visible === 0);
+    });
+  };
+  $("btn-more-menu").onclick = () => $("more-drawer").classList.remove("hidden");
+  $("btn-close-more").onclick = () => $("more-drawer").classList.add("hidden");
+
+  async function loadOverview() {
+    const o = await api("/api/overview"); state.overview = o;
+    $("overview-kpis").innerHTML = `
+      <div class="card"><div class="kpi-sub">CPU</div><div class="kpi-val">${o.cpu_cores_logical} Core</div><div class="kpi-sub">${o.arch}</div></div>
+      <div class="card"><div class="kpi-sub">Total RAM</div><div class="kpi-val">${fmtBytes(o.ram_total)}</div><div class="kpi-sub">Swap: ${fmtBytes(o.swap_total)}</div></div>
+      <div class="card"><div class="kpi-sub">Disk (/)</div><div class="kpi-val">${fmtBytes(o.disk_free)}</div><div class="kpi-sub">Bebas dari ${fmtBytes(o.disk_total)}</div></div>
+      <div class="card"><div class="kpi-sub">Uptime</div><div class="kpi-val">${fmtUptime(o.uptime_seconds)}</div><div class="kpi-sub">Backend: Rust Axum</div></div>
+    `;
+    const specs = [["OS / Distro", o.os], ["Kernel", o.kernel], ["Arsitektur", o.arch], ["Hostname", o.hostname], ["Model CPU", o.cpu_model], ["Frekuensi CPU", o.cpu_freq], ["Mode Proot", o.proot_env ? "Ya (PROOT)" : "Normal"]];
+    $("overview-specs").innerHTML = specs.map(([k, v]) => `<div class="spec-row"><span>${k}</span><span>${v}</span></div>`).join("");
+    $("overview-runtimes").innerHTML = Object.entries(o.runtimes || {}).map(([k, v]) => `<div class="spec-row"><span>${k}</span><span>${v}</span></div>`).join("");
+    $("aside-general").innerHTML = [
+      ["Current User", $("sidebar-user").textContent || "admin"],
+      ["Server IP", location.hostname],
+      ["Hostname", o.hostname],
+      ["OS", o.os],
+      ["Kernel", o.kernel],
+      ["Arsitektur", o.arch],
+      ["Uptime", fmtUptime(o.uptime_seconds)],
+    ].map(([k, v]) => `<div class="spec-row"><span>${k}</span><span>${v}</span></div>`).join("");
+  }
+  $("btn-refresh-overview").onclick = loadOverview;
+  $("btn-copy-spec").onclick = async () => {
+    if (!state.overview) return; const o = state.overview;
+    try { await navigator.clipboard.writeText(`OS: ${o.os} | Kernel: ${o.kernel} (${o.arch})\nCPU: ${o.cpu_model} (${o.cpu_cores_logical} core)\nRAM: ${fmtBytes(o.ram_total)}\nRuntimes: ${JSON.stringify(o.runtimes)}`); toast("Spesifikasi disalin"); } catch { toast("Gagal menyalin"); }
+  };
+
+  function initCharts() {
+    if (typeof Chart === "undefined") return;
+    const opts = { animation: false, responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 100 } }, plugins: { legend: { labels: { color: "#94a3b8" } } } };
+    state.cpuChart = new Chart($("chart-cpu").getContext("2d"), { type: "line", data: { labels: state.histLabels, datasets: [{ label: "CPU %", data: state.histCpu, borderColor: "#38bdf8", tension: 0.2, pointRadius: 0 }] }, options: opts });
+    state.ramChart = new Chart($("chart-ram").getContext("2d"), { type: "line", data: { labels: state.histLabels, datasets: [{ label: "RAM %", data: state.histRam, borderColor: "#22c55e", tension: 0.2, pointRadius: 0 }, { label: "Swap %", data: state.histSwap, borderColor: "#f59e0b", tension: 0.2, pointRadius: 0 }] }, options: opts });
+  }
+  function statusClass(v, w, c) { return v >= c ? "status-crit" : v >= w ? "status-warn" : "status-ok"; }
+  function renderMetrics(m) {
+    const th = (state.config && state.config.thresholds) || { cpu_warn: 75, cpu_crit: 90, ram_warn: 75, ram_crit: 90, disk_warn: 80, disk_crit: 92 };
+    const batStr = m.battery && m.battery.percent !== null ? `${m.battery.percent}% (${m.battery.status})` : "N/A";
+    $("monitor-cards").innerHTML = `
+      <div class="card ${statusClass(m.cpu_total, th.cpu_warn, th.cpu_crit)}"><div class="kpi-sub">CPU Total</div><div class="kpi-val">${Number(m.cpu_total).toFixed(2)}%</div><div class="kpi-sub">Load: ${m.load_avg.join(", ")}</div></div>
+      <div class="card ${statusClass(m.ram.percent, th.ram_warn, th.ram_crit)}"><div class="kpi-sub">RAM</div><div class="kpi-val">${m.ram.percent}%</div><div class="kpi-sub">${fmtBytes(m.ram.used)} / ${fmtBytes(m.ram.total)}</div></div>
+      <div class="card"><div class="kpi-sub">Suhu</div><div class="kpi-val">${m.temperature}</div><div class="kpi-sub">Baterai: ${batStr}</div></div>
+      <div class="card"><div class="kpi-sub">Net Speed</div><div class="kpi-val">↓ ${fmtBytes(m.network.rx_bps)}/s</div><div class="kpi-sub">↑ ${fmtBytes(m.network.tx_bps)}/s</div></div>
+    `;
+    const alerts = [];
+    if (m.cpu_total >= th.cpu_warn) alerts.push(`CPU tinggi (${m.cpu_total}%)`);
+    if (m.ram.percent >= th.ram_warn) alerts.push(`RAM tinggi (${m.ram.percent}%)`);
+    const maxDisk = Math.max(0, ...(m.disks || []).map((d) => d.percent));
+    if (maxDisk >= th.disk_warn) alerts.push(`Disk hampir penuh (${maxDisk}%)`);
+    $("alert-badge").classList.toggle("hidden", alerts.length === 0);
+    $("monitor-alerts").innerHTML = alerts.map((a) => `<div class="alert warn">⚠️ ${a}</div>`).join("");
+    $("cpu-cores").innerHTML = (m.cpu_per_core || []).map((v, i) => `<div class="core-pill">C${i}: <b>${Number(v).toFixed(2)}%</b></div>`).join("");
+    $("ram-detail").textContent = `Bebas: ${fmtBytes(m.ram.available)} | Swap: ${fmtBytes(m.swap.used)} / ${fmtBytes(m.swap.total)} (${m.swap.percent}%)`;
+    const ioTxt = m.disk_io.available ? `I/O Read: ${fmtBytes(m.disk_io.read_bps)}/s | Write: ${fmtBytes(m.disk_io.write_bps)}/s` : "Disk I/O: N/A";
+    $("disk-list").innerHTML = `<div class="muted small-text">${ioTxt}</div>` + (m.disks || []).map((d) => `<div class="spec-row"><span>${d.mountpoint} (${d.fstype})</span><span>${fmtBytes(d.used)} / ${fmtBytes(d.total)} (${d.percent}%)</span></div>`).join("");
+    $("net-list").innerHTML = (m.network.interfaces || []).map((n) => `<div class="spec-row"><span><b>${n.name}</b></span><span>↓${fmtBytes(n.rx_bps)}/s ↑${fmtBytes(n.tx_bps)}/s</span></div>`).join("") || "<span class='muted'>Tidak ada interface</span>";
+    const lbl = new Date(m.ts * 1000).toLocaleTimeString("id-ID", { hour12: false });
+    state.histLabels.push(lbl); state.histCpu.push(m.cpu_total); state.histRam.push(m.ram.percent); state.histSwap.push(m.swap.percent);
+    if (state.histLabels.length > 150) { state.histLabels.shift(); state.histCpu.shift(); state.histRam.shift(); state.histSwap.shift(); }
+    if (state.cpuChart) state.cpuChart.update("none"); if (state.ramChart) state.ramChart.update("none");
+
+    const rootDisk = (m.disks && m.disks[0]) || { used: 0, total: 0, percent: 0 };
+    const mkBar = (label, txt, pct) => {
+      const cls = pct >= 90 ? "crit" : pct >= 75 ? "warn" : "";
+      return `<div class="stat-row"><div class="stat-row-top"><span>${label}</span><span>${txt}</span></div><div class="prog-track"><div class="prog-fill ${cls}" style="width:${Math.min(100, pct)}%"></div></div></div>`;
+    };
+    $("aside-stats").innerHTML =
+      mkBar("Disk Usage", `${fmtBytes(rootDisk.used)} / ${fmtBytes(rootDisk.total)} (${rootDisk.percent}%)`, rootDisk.percent) +
+      mkBar("CPU Usage", `${Number(m.cpu_total).toFixed(2)}%`, m.cpu_total) +
+      mkBar("Memory Usage", `${fmtBytes(m.ram.used)} / ${fmtBytes(m.ram.total)} (${m.ram.percent}%)`, m.ram.percent) +
+      mkBar("Swap Usage", `${fmtBytes(m.swap.used)} / ${fmtBytes(m.swap.total)} (${m.swap.percent}%)`, m.swap.percent) +
+      `<div class="spec-row"><span>Load Average</span><span>${m.load_avg.join(", ")}</span></div>` +
+      `<div class="spec-row"><span>Suhu / Baterai</span><span>${m.temperature} / ${batStr}</span></div>`;
+  }
+  function connectMetricsWs() {
+    if (state.metricsWs) state.metricsWs.close();
+    const ws = new WebSocket(`${wsProto()}//${location.host}/ws/metrics`); state.metricsWs = ws;
+    ws.onopen = () => { $("ws-status").className = "dot online"; };
+    ws.onclose = () => { $("ws-status").className = "dot offline"; setTimeout(() => { if (!$("app-shell").classList.contains("hidden")) connectMetricsWs(); }, 4000); };
+    ws.onmessage = (ev) => { try { renderMetrics(JSON.parse(ev.data)); } catch (_) {} };
+  }
+
+  async function loadProcesses() { const d = await api("/api/processes"); state.procList = d.processes || []; renderProcesses(); }
+  function renderProcesses() {
+    const q = $("proc-search").value.toLowerCase(), sortBy = $("proc-sort").value;
+    let list = state.procList.filter((p) => !q || p.name.toLowerCase().includes(q) || String(p.pid).includes(q) || p.cmd.toLowerCase().includes(q));
+    if (state.procTreeMode) {
+      const byPpid = {}; list.forEach((p) => { (byPpid[p.ppid] = byPpid[p.ppid] || []).push(p); });
+      const ordered = [], seen = new Set();
+      function walk(pid, d) { (byPpid[pid] || []).forEach((p) => { if (!seen.has(p.pid)) { seen.add(p.pid); ordered.push(Object.assign({}, p, { indent: d })); walk(p.pid, d + 1); } }); }
+      walk(0, 0); list.forEach((p) => { if (!seen.has(p.pid)) ordered.push(Object.assign({}, p, { indent: 0 })); }); list = ordered;
+    } else {
+      list.sort((a, b) => sortBy === "name" ? a.name.localeCompare(b.name) : sortBy === "pid" ? a.pid - b.pid : b[sortBy] - a[sortBy]);
+    }
+    $("proc-tbody").innerHTML = list.slice(0, 200).map((p) => `<tr><td>${p.pid}</td><td title="${p.cmd.replace(/"/g,"&quot;")}">${p.indent ? "└─ ".padStart(p.indent*2+3," ") : ""}${p.name}</td><td>${p.user}</td><td>${p.cpu}%</td><td>${p.ram}%</td><td>${p.status}</td><td><button class="btn small" onclick="window.__killProc(${p.pid},'${p.name}',false)">Kill</button> <button class="btn danger small" onclick="window.__killProc(${p.pid},'${p.name}',true)">Force</button></td></tr>`).join("");
+  }
+  window.__killProc = (pid, name, force) => {
+    showModal(force ? "Force Kill" : "Kill Proses", `<p>Yakin matikan <b>${name}</b> (PID ${pid})?</p>`, [
+      { label: "Batal", onClick: closeModal },
+      { label: "Ya, Matikan", cls: "danger", onClick: async () => { closeModal(); await api(`/api/processes/${pid}/kill`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force }) }); toast(`PID ${pid} dihentikan`); loadProcesses(); } },
+    ]);
+  };
+  $("proc-search").oninput = renderProcesses; $("proc-sort").onchange = renderProcesses; $("btn-proc-refresh").onclick = loadProcesses;
+  $("btn-proc-tree").onclick = () => { state.procTreeMode = !state.procTreeMode; $("btn-proc-tree").classList.toggle("primary", state.procTreeMode); renderProcesses(); };
+
+  // TERMINAL
+  function renderQuickCmds() {
+    const cmds = (state.config && state.config.quick_commands) || [];
+    $("quick-cmds-bar").innerHTML = cmds.map((c, i) => `<button class="btn small" data-qidx="${i}">${c.name}</button>`).join("");
+    $("quick-cmds-bar").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        const t = state.termTabs.find((x) => x.id === state.activeTermId);
+        if (t && t.ws.readyState === 1) { t.ws.send(cmds[Number(b.dataset.qidx)].cmd + "\r"); t.term.focus(); }
+      };
+    });
+  }
+  async function initTerminalTabIfEmpty() {
+    if (state.termTabs.length === 0) {
+      const ex = await api("/api/terminal/sessions");
+      if (ex.sessions && ex.sessions.length > 0) { ex.sessions.forEach((s) => attachTerminalTab(s.id, s.name)); activateTermTab(ex.sessions[0].id); }
+      else await createNewTermTab();
+    } else {
+      const t = state.termTabs.find((x) => x.id === state.activeTermId); if (t) { t.fit.fit(); sendResize(t); }
+    }
+  }
+  async function createNewTermTab() { const r = await api("/api/terminal/sessions", { method: "POST" }); attachTerminalTab(r.id, r.name); activateTermTab(r.id); }
+  function attachTerminalTab(id, name) {
+    const term = new Terminal({ cursorBlink: true, scrollback: 2000, fontSize: Number($("term-font-size").value) || 13, theme: $("term-theme").value === "light" ? { background: "#fff", foreground: "#0f172a", cursor: "#0284c7" } : { background: "#000", foreground: "#f1f5f9", cursor: "#38bdf8" } });
+    const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
+    const el = document.createElement("div"); el.style.width = "100%"; el.style.height = "100%"; el.classList.add("hidden");
+    $("xterm-container").appendChild(el); term.open(el);
+    const ws = new WebSocket(`${wsProto()}//${location.host}/ws/terminal/${id}`); ws.binaryType = "arraybuffer";
+    const tabObj = { id, name, term, fit, el, ws };
+    ws.onopen = () => { fit.fit(); sendResize(tabObj); };
+    ws.onmessage = (ev) => term.write(ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : ev.data);
+    term.onData((data) => {
+      if (ws.readyState !== 1) return;
+      let out = data;
+      if (state.modCtrl && data.length === 1) { const c = data.toUpperCase().charCodeAt(0); if (c >= 64 && c <= 95) out = String.fromCharCode(c - 64); setMod("ctrl", false); }
+      else if (state.modAlt) { out = "\x1b" + data; setMod("alt", false); }
+      ws.send(out);
+    });
+    state.termTabs.push(tabObj); renderTermTabs();
+  }
+  function sendResize(t) { if (t.ws && t.ws.readyState === 1) t.ws.send(JSON.stringify({ type: "resize", rows: t.term.rows, cols: t.term.cols })); }
+  function activateTermTab(id) {
+    state.activeTermId = id;
+    state.termTabs.forEach((t) => { const a = t.id === id; t.el.classList.toggle("hidden", !a); if (a) setTimeout(() => { t.fit.fit(); sendResize(t); t.term.focus(); }, 50); });
+    renderTermTabs();
+  }
+  function renderTermTabs() {
+    $("term-tabs").innerHTML = state.termTabs.map((t) => `<div class="term-tab ${t.id===state.activeTermId?"active":""}" onclick="window.__actTerm('${t.id}')"><span>${t.name}</span><span onclick="event.stopPropagation();window.__renTerm('${t.id}')">✏️</span><span onclick="event.stopPropagation();window.__clsTerm('${t.id}')">✕</span></div>`).join("");
+  }
+  window.__actTerm = activateTermTab;
+  window.__renTerm = (id) => { const t = state.termTabs.find((x)=>x.id===id); const n = prompt("Nama tab:", t?.name); if (n) api(`/api/terminal/sessions/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: n }) }).then(()=>{ t.name=n; renderTermTabs(); }); };
+  window.__clsTerm = async (id) => { const i = state.termTabs.findIndex((x)=>x.id===id); if (i===-1) return; const t = state.termTabs[i]; try { await api(`/api/terminal/sessions/${id}`, { method: "DELETE" }); } catch(_){} t.ws.close(); t.term.dispose(); t.el.remove(); state.termTabs.splice(i,1); if(state.termTabs.length) activateTermTab(state.termTabs[0].id); else renderTermTabs(); };
+  $("btn-term-new").onclick = createNewTermTab;
+  $("term-font-size").onchange = () => { const s = Number($("term-font-size").value); localStorage.setItem("cp_term_font", s); state.termTabs.forEach((t) => { t.term.options.fontSize = s; t.fit.fit(); sendResize(t); }); };
+  $("term-theme").onchange = () => { const v = $("term-theme").value; localStorage.setItem("cp_term_theme", v); const th = v === "light" ? { background: "#fff", foreground: "#0f172a", cursor: "#0284c7" } : { background: "#000", foreground: "#f1f5f9", cursor: "#38bdf8" }; state.termTabs.forEach((t) => { t.term.options.theme = th; }); };
+  function setMod(m, v) { if (m === "ctrl") state.modCtrl = v; if (m === "alt") state.modAlt = v; document.querySelectorAll(`.key-btn[data-mod="${m}"]`).forEach((b) => b.classList.toggle("sticky-active", v)); }
+  document.querySelectorAll("#mobile-keys-bar .key-btn").forEach((b) => {
+    b.onclick = () => {
+      if (b.dataset.mod) { setMod(b.dataset.mod, b.dataset.mod === "ctrl" ? !state.modCtrl : !state.modAlt); return; }
+      const t = state.termTabs.find((x) => x.id === state.activeTermId);
+      if (t && t.ws.readyState === 1) { t.ws.send(b.dataset.key.replace(/\\t/g, "\t").replace(/\\x1b/g, "\x1b")); t.term.focus(); }
+    };
+  });
+  window.addEventListener("resize", () => { const t = state.termTabs.find((x) => x.id === state.activeTermId); if (t && !$("tab-terminal").classList.contains("hidden")) { t.fit.fit(); sendResize(t); } });
+
+  // FILES (delegated to static/js/filemanager.js)
+  if (window.FM) {
+    window.FM.init({ api, toast, fmtBytes, showModal, closeModal });
+  }
+  window.__instStack = async (stack) => { toast(`Menginstall ${stack}...`); try { const r = await api("/api/cpanel/stack/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stack }) }); toast(r.output); loadCpanel(); } catch (e) { toast(e.message); } };
+  $("btn-ipblock-save").onclick = async () => { const ips = $("ipblock-text").value.split("\n").map((s) => s.trim()).filter(Boolean); await api("/api/cpanel/security/ipblock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ips }) }); toast("IP Blocklist disimpan"); };
+
+  // cPanel ADMIN (Domains, SSL, SQLite, Apps, Backups, SMTP, Cloudflare, Nginx, SSH Keys, Cron)
+  async function loadCpanel() {
+    try {
+      const dm = await api("/api/cpanel/domains");
+      state.domainsCache = dm.domains || [];
+      $("nginx-status").textContent = dm.nginx_installed ? "Nginx terdeteksi di /etc/nginx" : "Nginx belum terpasang (install 'nginx' di menu Paket)";
+      if ($("sub-tunnel-hint")) {
+        $("sub-tunnel-hint").textContent = dm.tunnel_target ? `Tunnel target: ${dm.tunnel_target}` : "";
+      }
+      const allDoms = (dm.domains || []).filter((s) => s.name !== "default");
+      const subs = allDoms.filter((s) => s.is_subdomain);
+      const mains = allDoms.filter((s) => !s.is_subdomain);
+
+      // Populate base domain dropdown for Sub Domains
+      if ($("sub-base")) {
+        const bases = Array.from(new Set(["danuseptiadi.my.id", ...mains.map((m) => m.name)]));
+        const cur = $("sub-base").value;
+        $("sub-base").innerHTML = bases.map((b) => `<option value="${b}">.${b}</option>`).join("");
+        if (bases.includes(cur)) $("sub-base").value = cur;
+      }
+
+      const renderDomRows = (arr, emptyMsg) => arr.length ? arr.map((s) => `<tr>
+        <td><a href="https://${s.name}" target="_blank" rel="noopener" class="fm-file-link"><b>${s.name}</b> ↗</a></td>
+        <td><a href="/filemanager?path=${encodeURIComponent(s.docroot)}" target="_blank" rel="noopener" class="fm-file-link"><code>${s.docroot}</code></a></td>
+        <td><span class="badge">${s.mode === "proxy" ? `Proxy → ${s.proxy_target || "local"}` : "Static HTML"}</span></td>
+        <td><span class="badge" style="color:${s.enabled ? "var(--ok)" : "var(--muted)"}">${s.enabled ? "Active" : "Disabled"}</span></td>
+        <td>
+          <div class="panel-actions" style="margin:0">
+            <a class="btn small" href="https://${s.name}" target="_blank" rel="noopener">Open ↗</a>
+            <a class="btn blue small" href="/filemanager?path=${encodeURIComponent(s.docroot)}" target="_blank" rel="noopener">File Manager</a>
+            <button class="btn small" onclick="window.__editNginx('${s.name}')">Nginx</button>
+            <button class="btn danger small" onclick="window.__delDom('${s.name}')">Delete</button>
+          </div>
+        </td>
+      </tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${emptyMsg}</td></tr>`;
+
+      if ($("sub-tbody")) $("sub-tbody").innerHTML = renderDomRows(subs, "Belum ada subdomain. Buat subdomain baru di atas!");
+      if ($("dom-tbody")) $("dom-tbody").innerHTML = renderDomRows(mains, "Belum ada addon domain.");
+      $("nginx-sites-list").innerHTML = (dm.domains || []).map((s) => `<button class="btn small" data-site="${s.name}">${s.enabled ? "✅" : "⏸️"} ${s.name}</button>`).join("");
+      $("nginx-sites-list").querySelectorAll("button").forEach((b) => {
+        b.onclick = () => { const site = dm.domains.find((x) => x.name === b.dataset.site); if (site) { $("nginx-site-name").value = site.name; $("nginx-site-content").value = site.content; $("nginx-site-enable").checked = site.enabled; } };
+      });
+      const ap = await api("/api/cpanel/apps");
+      $("apps-list").innerHTML = (ap.apps || []).map((a) => `<div class="service-item"><div><b>${a.name}</b> <span class="badge">${a.running ? "Aktif PID " + a.pid : "Stop"} :${a.port}</span></div><div class="panel-actions" style="margin:0"><button class="btn small" onclick="window.__appAct('${a.id}','start')">Start</button><button class="btn small" onclick="window.__appAct('${a.id}','build')">Build</button><button class="btn danger small" onclick="window.__appAct('${a.id}','stop')">Stop</button><button class="btn danger small" onclick="window.__delApp('${a.id}')">✕</button></div></div>`).join("") || "<span class='muted small-text'>Belum ada Rust/Web app</span>";
+      const bk = await api("/api/cpanel/backups");
+      $("backups-list").innerHTML = (bk.backups || []).map((b) => `<div class="service-item"><span>${b.name} (${fmtBytes(b.size)})</span><div class="panel-actions" style="margin:0"><a class="btn small" href="/api/cpanel/backups/download?name=${encodeURIComponent(b.name)}">⬇</a><button class="btn danger small" onclick="window.__delBak('${b.name}')">✕</button></div></div>`).join("") || "<span class='muted small-text'>Belum ada backup</span>";
+      const sm = await api("/api/cpanel/smtp");
+      $("smtp-host").value = sm.host || ""; $("smtp-port").value = sm.port || 465; $("smtp-user").value = sm.username || ""; $("smtp-pass").value = sm.password || ""; $("smtp-from").value = sm.from || ""; $("smtp-to").value = sm.to || "";
+      const cf = await api("/api/cpanel/cloudflare/config");
+      $("cf-token").value = cf.api_token || ""; $("cf-zone").value = cf.zone_id || "";
+      const sk = await api("/api/cpanel/sshkeys"); $("ssh-keys-list").textContent = (sk.keys || []).join("\n") || "(belum ada key)";
+      const cr = await api("/api/cpanel/cron"); $("cron-jobs-text").value = (cr.jobs || []).join("\n");
+      const ipb = await api("/api/cpanel/security/ipblock"); $("ipblock-text").value = (ipb.ips || []).join("\n");
+      const rds = await api("/api/cpanel/redirects");
+      $("redirects-list").innerHTML = (rds.rules || []).map((r) => `<div class="service-item"><div><b>${r.code}</b> <code>${r.source_path}</code> → <span>${r.target_url}</span></div><button class="btn danger small" onclick="window.__delRed('${r.id}')">✕</button></div>`).join("") || "<span class='muted small-text'>Belum ada redirect</span>";
+      const prv = await api("/api/cpanel/dir-privacy");
+      $("priv-list").innerHTML = (prv.rules || []).map((r) => `<div class="service-item"><div><b>${r.path}</b> <span class="badge">${r.username}</span> <span class="muted small-text">${r.label}</span></div><button class="btn danger small" onclick="window.__delPriv('${r.id}')">✕</button></div>`).join("") || "<span class='muted small-text'>Belum ada direktori diproteksi</span>";
+    } catch (e) { toast(e.message); }
+  }
+  window.__delRed = async (id) => { await api(`/api/cpanel/redirects/${id}`, { method: "DELETE" }); toast("Redirect dihapus"); loadCpanel(); };
+  window.__delPriv = async (id) => { await api(`/api/cpanel/dir-privacy/${id}`, { method: "DELETE" }); toast("Proteksi direktori dihapus"); loadCpanel(); };
+  if ($("btn-red-add")) $("btn-red-add").onclick = async () => {
+    try {
+      await api("/api/cpanel/redirects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: "all", source_path: $("red-src").value.trim(), target_url: $("red-target").value.trim(), code: Number($("red-code").value) }) });
+      $("red-src").value = ""; $("red-target").value = ""; toast("Redirect ditambahkan"); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  if ($("btn-priv-add")) $("btn-priv-add").onclick = async () => {
+    try {
+      await api("/api/cpanel/dir-privacy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: $("priv-path").value.trim(), label: $("priv-label").value.trim(), username: $("priv-user").value.trim(), password: $("priv-pass").value }) });
+      $("priv-pass").value = ""; toast("Directory Privacy disimpan"); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+
+  // DISK SPACE USAGE (Pure Rust)
+  async function loadDiskUsage(p) {
+    const path = p || $("du-path")?.value.trim() || "/var/www";
+    if ($("du-path")) $("du-path").value = path;
+    try {
+      const d = await api(`/api/cpanel/disk-usage?path=${encodeURIComponent(path)}`);
+      $("du-summary").innerHTML = `Direktori: <code>${d.path}</code> — Total: <b>${fmtBytes(d.total)}</b> (${(d.items || []).length} item)`;
+      const max = Math.max(1, d.total || 1);
+      $("du-list").innerHTML = (d.items || []).map((it) => {
+        const pct = Math.min(100, Math.round((it.size / max) * 100));
+        const ep = it.path.replace(/'/g, "\\'");
+        return `<div class="stat-row">
+          <div class="stat-row-top">
+            <span>${it.is_dir ? `<a href="/filemanager?path=${encodeURIComponent(it.path)}" target="_blank" rel="noopener" class="fm-file-link">${it.name}/</a>` : it.name}</span>
+            <span><b>${fmtBytes(it.size)}</b> (${pct}%)</span>
+          </div>
+          <div class="prog-track"><div class="prog-fill ${pct > 80 ? "warn" : ""}" style="width:${Math.max(2, pct)}%"></div></div>
+        </div>`;
+      }).join("") || "<span class='muted small-text'>Direktori kosong</span>";
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-du-scan")) $("btn-du-scan").onclick = () => loadDiskUsage();
+  document.querySelectorAll(".du-quick").forEach((b) => { b.onclick = () => loadDiskUsage(b.dataset.du); });
+
+  // CUSTOM ERROR PAGES (Pure Rust)
+  async function loadErrorPage(code) {
+    state.errCode = code;
+    document.querySelectorAll(".err-code-btn").forEach((b) => b.classList.toggle("primary", b.dataset.code === code));
+    try {
+      const r = await api(`/api/cpanel/error-pages?code=${encodeURIComponent(code)}`);
+      $("err-page-meta").innerHTML = `File: <code>${r.path}</code> — Status: <b>${r.exists ? "Kustom aktif" : "Template bawaan (belum disimpan)"}</b>`;
+      $("err-page-html").value = r.html || "";
+    } catch (e) { toast(e.message); }
+  }
+  document.querySelectorAll(".err-code-btn").forEach((b) => { b.onclick = () => loadErrorPage(b.dataset.code); });
+  if ($("btn-err-save")) $("btn-err-save").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/error-pages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: state.errCode || "404", html: $("err-page-html").value }) });
+      toast(`Error page ${state.errCode || "404"} disimpan (${r.path})`);
+      loadErrorPage(state.errCode || "404");
+    } catch (e) { toast(e.message); }
+  };
+
+  // ACCOUNT SECURITY (Change Password & 2FA TOTP)
+  async function loadAccountInfo() {
+    try {
+      const r = await api("/api/account/info");
+      if ($("acc-2fa-status")) $("acc-2fa-status").textContent = r.totp_enabled ? "Aktif" : "Nonaktif";
+    } catch (_) {}
+  }
+  if ($("btn-acc-pass")) $("btn-acc-pass").onclick = async () => {
+    try {
+      await api("/api/account/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current_password: $("acc-cur-pass").value, new_password: $("acc-new-pass").value }) });
+      $("acc-cur-pass").value = ""; $("acc-new-pass").value = "";
+      toast("Password admin berhasil diubah");
+    } catch (e) { toast(e.message); }
+  };
+  if ($("btn-acc-2fa-on")) $("btn-acc-2fa-on").onclick = async () => {
+    try {
+      const r = await api("/api/account/2fa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enable: true }) });
+      $("acc-2fa-status").textContent = "Aktif";
+      $("acc-2fa-secret").textContent = `Secret TOTP: ${r.secret}\nURI Authenticator:\n${r.otpauth_uri}`;
+      $("acc-2fa-secret").classList.remove("hidden");
+      toast("2FA TOTP diaktifkan — simpan secret di aplikasi Authenticator!");
+    } catch (e) { toast(e.message); }
+  };
+  if ($("btn-acc-2fa-off")) $("btn-acc-2fa-off").onclick = async () => {
+    try {
+      await api("/api/account/2fa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enable: false }) });
+      $("acc-2fa-status").textContent = "Nonaktif";
+      $("acc-2fa-secret").classList.add("hidden");
+      toast("2FA TOTP dinonaktifkan");
+    } catch (e) { toast(e.message); }
+  };
+  window.__editNginx = (name) => {
+    const site = (state.domainsCache || []).find((x) => x.name === name);
+    switchTab("dns");
+    if (site) {
+      $("nginx-site-name").value = site.name;
+      $("nginx-site-content").value = site.content;
+      $("nginx-site-enable").checked = site.enabled;
+    }
+  };
+  window.__delDom = async (d) => { if (!confirm(`Hapus domain/subdomain ${d}?`)) return; await api(`/api/cpanel/domains?domain=${encodeURIComponent(d)}`, { method: "DELETE" }); toast("Domain dihapus"); loadCpanel(); };
+  window.__appAct = async (id, act) => { toast(`Menjalankan ${act}...`); try { const r = await api(`/api/cpanel/apps/${id}/${act}`, { method: "POST" }); toast(r.output || "OK"); loadCpanel(); } catch (e) { toast(e.message); } };
+  window.__delApp = async (id) => { await api(`/api/cpanel/apps/${id}`, { method: "DELETE" }); loadCpanel(); };
+  window.__delBak = async (n) => { await api(`/api/cpanel/backups?name=${encodeURIComponent(n)}`, { method: "DELETE" }); loadCpanel(); };
+  if ($("btn-sub-create")) $("btn-sub-create").onclick = async () => {
+    const pref = $("sub-prefix").value.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+    const base = $("sub-base").value.trim();
+    if (!pref) return toast("Masukkan nama subdomain (mis. blog atau api)");
+    const full = `${pref}.${base}`;
+    try {
+      toast(`Membuat subdomain ${full}...`);
+      const r = await api("/api/cpanel/domains", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: full, mode: $("sub-mode").value, proxy_port: Number($("sub-proxy-port").value), listen_port: Number($("sub-listen-port").value), add_hosts: $("sub-hosts").checked, auto_cf_dns: $("sub-auto-cf").checked }) });
+      $("sub-prefix").value = "";
+      toast(r.output); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-dom-create").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/domains", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: $("dom-name").value.trim(), mode: $("dom-mode").value, proxy_port: Number($("dom-proxy-port").value), listen_port: Number($("dom-listen-port").value), add_hosts: $("dom-hosts").checked, auto_cf_dns: $("dom-auto-cf")?.checked ?? false }) });
+      $("dom-name").value = "";
+      toast(r.output); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-ssl-self").onclick = async () => { try { const r = await api("/api/cpanel/ssl/selfsigned", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: $("ssl-domain").value.trim(), ssl_port: Number($("ssl-port").value) }) }); toast(r.output); loadCpanel(); } catch (e) { toast(e.message); } };
+  $("btn-ssl-certbot").onclick = async () => { try { const r = await api("/api/cpanel/ssl/certbot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: $("ssl-domain").value.trim(), email: $("ssl-email").value.trim() }) }); toast(r.output); } catch (e) { toast(e.message); } };
+  $("btn-sql-scan").onclick = async () => {
+    const d = await api("/api/cpanel/sqlite/scan");
+    $("sql-scanned-list").innerHTML = (d.databases || []).map((x) => `<button class="btn small" onclick="document.getElementById('sql-db-path').value='${x.path}';document.getElementById('btn-sql-tables').click()">🗄️ ${x.name} (${fmtBytes(x.size)})</button>`).join("") || "<span class='muted small-text'>Tidak ada file .db ditemukan</span>";
+  };
+  $("btn-sql-create").onclick = async () => { const p = prompt("Path DB baru:", "/root/app.db"); if (p) { await api("/api/cpanel/sqlite/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ db: p }) }); $("sql-db-path").value = p; toast("DB dibuat"); } };
+  $("btn-sql-export").onclick = () => { location.href = `/api/cpanel/sqlite/export?db=${encodeURIComponent($("sql-db-path").value.trim())}`; };
+  $("btn-app-save").onclick = async () => {
+    try {
+      await api("/api/cpanel/apps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: $("app-id").value.trim(), name: $("app-name").value.trim(), workdir: $("app-dir").value.trim(), command: $("app-cmd").value.trim(), port: Number($("app-port").value) }) });
+      toast("App disimpan"); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-backup-create").onclick = async () => { try { const r = await api("/api/cpanel/backups/create", { method: "POST" }); toast(`Backup dibuat: ${r.name}`); loadCpanel(); } catch (e) { toast(e.message); } };
+  $("btn-smtp-save").onclick = async () => { await api("/api/cpanel/smtp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: $("smtp-host").value, port: Number($("smtp-port").value), username: $("smtp-user").value, password: $("smtp-pass").value, from: $("smtp-from").value, to: $("smtp-to").value }) }); toast("SMTP disimpan"); };
+  $("btn-smtp-test").onclick = async () => { try { const r = await api("/api/cpanel/smtp/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subject: "Test Rust cPanel", body: "Email uji dari server Ubuntu Proot." }) }); toast(r.output); } catch (e) { toast(e.message); } };
+  $("btn-cf-save").onclick = async () => { await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim() }) }); toast("Cloudflare disimpan"); };
+  $("btn-cf-load").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/cloudflare/records");
+      const list = r.result || [];
+      $("cf-records-wrap").innerHTML = `<table class="data-table"><thead><tr><th>Type</th><th>Name</th><th>Content</th><th>Aksi</th></tr></thead><tbody>${list.map((x) => `<tr><td>${x.type}</td><td>${x.name}</td><td>${x.content}</td><td><button class="btn danger small" onclick="window.__delCf('${x.id}')">✕</button></td></tr>`).join("")}</tbody></table>`;
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-cf-add").onclick = async () => { try { await api("/api/cpanel/cloudflare/records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rtype: $("cf-type").value, name: $("cf-name").value.trim(), content: $("cf-content").value.trim(), proxied: $("cf-proxied")?.checked ?? true }) }); toast("DNS record ditambahkan"); $("btn-cf-load").click(); } catch (e) { toast(e.message); } };
+  window.__delCf = async (id) => { await api(`/api/cpanel/cloudflare/records/${id}`, { method: "DELETE" }); $("btn-cf-load").click(); };
+  $("btn-sql-tables").onclick = async () => {
+    try {
+      const r = await api(`/api/cpanel/sqlite/tables?db=${encodeURIComponent($("sql-db-path").value.trim())}`);
+      $("sql-tables-list").innerHTML = (r.tables || []).map((t) => `<button class="btn small" onclick="document.getElementById('sql-query-input').value='SELECT * FROM ${t} LIMIT 50;'">📋 ${t}</button>`).join("") || "<span class='muted small-text'>Database kosong / belum ada tabel</span>";
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-sql-run").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/sqlite/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ db: $("sql-db-path").value.trim(), sql: $("sql-query-input").value }) });
+      const cols = r.columns || [];
+      const rows = r.rows || [];
+      $("sql-result-wrap").innerHTML = `<table class="data-table"><thead><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((v) => `<td>${v === null ? "<i>NULL</i>" : v}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-nginx-save").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/nginx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("nginx-site-name").value.trim(), content: $("nginx-site-content").value, enable: $("nginx-site-enable").checked }) });
+      toast(r.output || "Tersimpan"); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-ssh-add").onclick = async () => {
+    try {
+      await api("/api/cpanel/sshkeys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: $("ssh-new-key").value }) });
+      $("ssh-new-key").value = ""; toast("SSH Key ditambahkan"); loadCpanel();
+    } catch (e) { toast(e.message); }
+  };
+  $("btn-cron-save").onclick = async () => {
+    try {
+      const jobs = $("cron-jobs-text").value.split("\n").map((s) => s.trim()).filter(Boolean);
+      await api("/api/cpanel/cron", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobs }) });
+      toast("Crontab disimpan");
+    } catch (e) { toast(e.message); }
+  };
+
+  // PACKAGES
+  async function loadPackages(t) {
+    state.pkgType = t; localStorage.setItem("cp_pkg_type", t); document.querySelectorAll(".pkg-tab-btn").forEach((b) => b.classList.toggle("primary", b.dataset.pkg === t));
+    const d = await api(`/api/packages/${t}`); state.pkgItems = d.items || []; $("pkg-count").textContent = `${d.count} paket`; renderPackages();
+  }
+  function renderPackages() {
+    const q = $("pkg-search").value.toLowerCase();
+    $("pkg-tbody").innerHTML = state.pkgItems.filter((p) => !q || p.name.toLowerCase().includes(q)).slice(0, 250).map((p) => `<tr><td>${p.name}</td><td>${p.version}</td><td><button class="btn small" onclick="window.__pkgAct('${state.pkgType}','upgrade','${p.name}')">Upgrade</button> <button class="btn danger small" onclick="window.__pkgAct('${state.pkgType}','uninstall','${p.name}')">Hapus</button></td></tr>`).join("");
+  }
+  window.__pkgAct = (type, action, name) => {
+    const log = $("pkg-stream-log"); log.classList.remove("hidden"); log.textContent = "";
+    const ws = new WebSocket(`${wsProto()}//${location.host}/ws/packages/action`);
+    ws.onopen = () => ws.send(JSON.stringify({ type, action, name, csrf_token: state.csrfToken }));
+    ws.onmessage = (ev) => { log.textContent += ev.data; log.scrollTop = log.scrollHeight; };
+    ws.onclose = () => loadPackages(state.pkgType);
+  };
+  document.querySelectorAll(".pkg-tab-btn").forEach((b) => { b.onclick = () => loadPackages(b.dataset.pkg); });
+  $("pkg-search").oninput = renderPackages;
+  $("btn-pkg-install").onclick = () => { const n = $("pkg-install-name").value.trim(); if (n) window.__pkgAct(state.pkgType, "install", n); };
+
+  // NETWORK & LOGS
+  async function loadNetwork() {
+    const d = await api("/api/network");
+    $("listening-tbody").innerHTML = (d.listening || []).map((r) => `<tr><td>${r.proto}</td><td>${r.laddr}</td><td>${r.process}</td></tr>`).join("");
+    $("conn-tbody").innerHTML = (d.connections || []).map((r) => `<tr><td>${r.laddr}</td><td>${r.raddr}</td><td>${r.status}</td></tr>`).join("");
+    $("services-list").innerHTML = (d.services || []).map((s) => `<div class="service-item"><div><b>${s.name}</b> <span class="badge">${s.running ? "Aktif ("+s.pids.join(",")+")" : "Berhenti"}</span></div><div class="panel-actions" style="margin:0"><button class="btn small" onclick="window.__svcAct('${s.id}','start')">Start</button><button class="btn small" onclick="window.__svcAct('${s.id}','restart')">Restart</button><button class="btn danger small" onclick="window.__svcAct('${s.id}','stop')">Stop</button></div></div>`).join("");
+    $("log-file-select").innerHTML = (d.log_files || []).map((p) => `<option value="${p}">${p}</option>`).join("");
+  }
+  window.__svcAct = async (id, act) => { const r = await api(`/api/services/${id}/${act}`, { method: "POST" }); toast(`${id} ${act}: ${r.ok ? "OK" : "Gagal"}`); loadNetwork(); };
+  $("btn-net-refresh").onclick = loadNetwork;
+  $("btn-log-start").onclick = () => {
+    if (state.logWs) state.logWs.close();
+    const v = $("log-viewer"); v.textContent = "";
+    const ws = new WebSocket(`${wsProto()}//${location.host}/ws/logs?path=${encodeURIComponent($("log-file-select").value)}`); state.logWs = ws;
+    ws.onmessage = (ev) => { const flt = $("log-filter").value.toLowerCase(); if (flt && !ev.data.toLowerCase().includes(flt)) return; v.textContent += ev.data; if ($("log-autoscroll").checked) v.scrollTop = v.scrollHeight; };
+  };
+  $("btn-log-stop").onclick = () => { if (state.logWs) state.logWs.close(); };
+
+  // SETTINGS & AUDIT
+  async function loadSettings() {
+    const c = await api("/api/settings"); state.config = c;
+    document.documentElement.setAttribute("data-theme", c.theme || "dark");
+    $("set-theme").value = c.theme || "dark"; $("set-interval").value = c.refresh_interval || 2;
+    $("set-timeout").value = c.session_timeout_minutes || 60; $("set-host").value = c.host || "127.0.0.1"; $("set-port").value = c.port || 8080;
+    $("set-cpu-warn").value = c.thresholds?.cpu_warn ?? 75; $("set-ram-warn").value = c.thresholds?.ram_warn ?? 75; $("set-disk-warn").value = c.thresholds?.disk_warn ?? 80;
+    $("set-quick-cmds").value = JSON.stringify(c.quick_commands || [], null, 2);
+    $("set-services").value = JSON.stringify(c.services || [], null, 2);
+  }
+  $("settings-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const payload = Object.assign({}, state.config, {
+        theme: $("set-theme").value, refresh_interval: Number($("set-interval").value), session_timeout_minutes: Number($("set-timeout").value),
+        host: $("set-host").value.trim(), port: Number($("set-port").value),
+        thresholds: Object.assign({}, state.config.thresholds, { cpu_warn: Number($("set-cpu-warn").value), ram_warn: Number($("set-ram-warn").value), disk_warn: Number($("set-disk-warn").value) }),
+        quick_commands: JSON.parse($("set-quick-cmds").value), services: JSON.parse($("set-services").value),
+      });
+      const r = await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      state.config = r.config; document.documentElement.setAttribute("data-theme", r.config.theme); renderQuickCmds();
+      toast("Pengaturan disimpan");
+    } catch (err) { toast(err.message); }
+  };
+  $("btn-clean-apt").onclick = async () => { const r = await api("/api/utils/clean-apt", { method: "POST" }); toast(r.output); };
+  async function loadAudit() {
+    const d = await api("/api/audit?limit=50");
+    $("audit-list").innerHTML = (d.logs || []).map((l) => `<div class="audit-row"><b>${l.action}</b> (${l.user} @ ${l.ip})<br><span class="muted">${new Date(l.ts * 1000).toLocaleString("id-ID")} ${l.detail ? "— " + l.detail : ""}</span></div>`).join("");
+  }
+  $("btn-refresh-audit").onclick = loadAudit;
+
+  async function initApp() {
+    const savedFont = localStorage.getItem("cp_term_font"); if (savedFont) $("term-font-size").value = savedFont;
+    const savedTermTheme = localStorage.getItem("cp_term_theme"); if (savedTermTheme) $("term-theme").value = savedTermTheme;
+    const savedDb = localStorage.getItem("cp_sql_db"); if (savedDb && $("sql-db-path")) $("sql-db-path").value = savedDb;
+    if ($("sql-db-path")) $("sql-db-path").onchange = () => localStorage.setItem("cp_sql_db", $("sql-db-path").value.trim());
+    await loadSettings(); renderQuickCmds(); initCharts(); await loadOverview(); connectMetricsWs();
+    const initialTab = location.hash.replace(/^#/, "") || localStorage.getItem("cp_tab") || "tools";
+    switchTab(initialTab, true);
+  }
+  checkAuth();
+})();

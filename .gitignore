@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Runtime data, credentials, tokens, sessions & logs
+/data/
+*.pid
+*.log
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
