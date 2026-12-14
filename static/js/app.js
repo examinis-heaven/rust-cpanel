@@ -153,7 +153,7 @@
   function switchTab(tab, updateHash = true) {
     if (tab === "files") { window.open("/filemanager", "_blank", "noopener"); return; }
     if (tab === "cpanel") tab = "domains";
-    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "ftp", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
+    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "ftp", "php", "nodejs", "rustlang", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
     if (!validTabs.includes(tab)) tab = "tools";
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -162,7 +162,7 @@
       tools: "Tools", overview: "Server Specs", monitor: "Monitoring Real-Time", processes: "Process Manager",
       terminal: "Terminal Full Access", files: "Online File Manager",
       domains: "Addon Domains", subdomains: "Sub Domains", redirects: "Redirects", dns: "Cloudflare DNS & Nginx",
-      ftp: "FTP Accounts",
+      ftp: "FTP Accounts", php: "Alter PHP Config & php.ini", nodejs: "Node.js Manager", rustlang: "Rust Toolchain Manager",
       databases: "SQLite Databases", backups: "Backups & Restore",
       email: "Email & SMTP Relay", security: "Security & SSL", software: "Apps, Stack Installer & Cron",
       diskusage: "Disk Space Usage", errorpages: "Custom Error Pages",
@@ -179,6 +179,9 @@
     if (tab === "processes") loadProcesses();
     if (["domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software"].includes(tab)) loadCpanel();
     if (tab === "ftp") loadFtpAccounts();
+    if (tab === "php") loadPhpInfo();
+    if (tab === "nodejs") loadNodeInfo();
+    if (tab === "rustlang") loadRustInfo();
     if (tab === "diskusage") loadDiskUsage();
     if (tab === "errorpages") loadErrorPage(state.errCode || "404");
     if (tab === "packages") loadPackages(state.pkgType);
@@ -532,6 +535,134 @@
   };
 
   // ACCOUNT SECURITY (Change Password & 2FA TOTP)
+  // ---- RUNTIME MANAGERS: PHP / NODE.JS / RUST ----
+  const isOn = (v) => ["on", "1", "true", "yes"].includes(String(v || "").toLowerCase());
+  async function loadPhpInfo(ver) {
+    try {
+      const r = await api(`/api/cpanel/runtimes/php${ver ? "?version=" + encodeURIComponent(ver) : ""}`);
+      $("php-cli-ver").textContent = r.cli_version || "Belum terpasang";
+      $("php-ini-path").textContent = r.ini_path || "(Install PHP-FPM terlebih dahulu)";
+      const vers = r.versions || [];
+      $("php-ver-select").innerHTML = vers.length
+        ? vers.map((v) => `<option value="${v}" ${v === r.selected_version ? "selected" : ""}>PHP ${v}</option>`).join("")
+        : `<option value="">Belum ada PHP terpasang</option>`;
+      const ini = r.ini || {};
+      $("ini-display_errors").checked = isOn(ini.display_errors);
+      $("ini-display_startup_errors").checked = isOn(ini.display_startup_errors);
+      $("ini-file_uploads").checked = ini.file_uploads !== undefined ? isOn(ini.file_uploads) : true;
+      $("ini-allow_url_fopen").checked = ini.allow_url_fopen !== undefined ? isOn(ini.allow_url_fopen) : true;
+      $("ini-allow_url_include").checked = isOn(ini.allow_url_include);
+      $("ini-short_open_tag").checked = isOn(ini.short_open_tag);
+      $("ini-memory_limit").value = ini.memory_limit || "256M";
+      $("ini-upload_max_filesize").value = ini.upload_max_filesize || "64M";
+      $("ini-post_max_size").value = ini.post_max_size || "64M";
+      $("ini-max_execution_time").value = ini.max_execution_time || "120";
+      $("ini-max_input_vars").value = ini.max_input_vars || "3000";
+      $("ini-date_timezone").value = ini["date.timezone"] || "Asia/Jakarta";
+      $("php-mods-list").innerHTML = (r.modules || []).map((m) => `<span class="badge">${m}</span>`).join("") || "<span class='muted small-text'>Belum ada ekstensi PHP</span>";
+    } catch (e) { toast(e.message); }
+  }
+  if ($("php-ver-select")) $("php-ver-select").onchange = () => { if ($("php-ver-select").value) loadPhpInfo($("php-ver-select").value); };
+  if ($("btn-php-ini-save")) $("btn-php-ini-save").onclick = async () => {
+    try {
+      const settings = {
+        display_errors: $("ini-display_errors").checked ? "On" : "Off",
+        display_startup_errors: $("ini-display_startup_errors").checked ? "On" : "Off",
+        file_uploads: $("ini-file_uploads").checked ? "On" : "Off",
+        allow_url_fopen: $("ini-allow_url_fopen").checked ? "On" : "Off",
+        allow_url_include: $("ini-allow_url_include").checked ? "On" : "Off",
+        short_open_tag: $("ini-short_open_tag").checked ? "On" : "Off",
+        memory_limit: $("ini-memory_limit").value.trim(),
+        upload_max_filesize: $("ini-upload_max_filesize").value.trim(),
+        post_max_size: $("ini-post_max_size").value.trim(),
+        max_execution_time: $("ini-max_execution_time").value.trim(),
+        max_input_vars: $("ini-max_input_vars").value.trim(),
+        "date.timezone": $("ini-date_timezone").value.trim(),
+      };
+      const r = await api("/api/cpanel/runtimes/php/ini", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: $("php-ver-select").value, settings }) });
+      toast(`php.ini disimpan (${(r.updated || []).length} file)`);
+    } catch (e) { toast(e.message); }
+  };
+  async function runPhpAct(action, target, enable = true) {
+    toast(`Menjalankan PHP ${action}...`);
+    try {
+      const r = await api("/api/cpanel/runtimes/php/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, target, enable }) });
+      $("php-action-out").textContent = r.output || "OK"; $("php-action-out").classList.remove("hidden");
+      toast("Selesai"); loadPhpInfo($("php-ver-select").value);
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-php-switch")) $("btn-php-switch").onclick = () => runPhpAct("switch_version", $("php-ver-select").value);
+  if ($("btn-php-install")) $("btn-php-install").onclick = () => runPhpAct("install_php", "");
+  if ($("btn-php-ext-inst")) $("btn-php-ext-inst").onclick = () => runPhpAct("install_ext", $("php-ext-name").value.trim());
+  if ($("btn-php-ext-on")) $("btn-php-ext-on").onclick = () => runPhpAct("toggle_ext", $("php-ext-name").value.trim(), true);
+  if ($("btn-php-ext-off")) $("btn-php-ext-off").onclick = () => runPhpAct("toggle_ext", $("php-ext-name").value.trim(), false);
+
+  async function loadNodeInfo() {
+    try {
+      const r = await api("/api/cpanel/runtimes/node");
+      $("node-ver").textContent = r.node_version || "Belum terpasang";
+      $("npm-ver").textContent = r.npm_version || "N/A";
+      $("pm2-ver").textContent = r.pm2_version || "Belum terpasang";
+      $("pnpm-ver").textContent = r.pnpm_version || "Belum terpasang";
+      const c = r.config || {};
+      $("node-env").value = c.node_env || "production";
+      $("node-loglevel").value = c.npm_loglevel || "warn";
+      $("node-heap").value = c.max_old_space_mb || 512;
+      $("node-threads").value = c.uv_threadpool_size || 4;
+      $("node-tls").checked = c.tls_reject_unauthorized !== false;
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-node-save")) $("btn-node-save").onclick = async () => {
+    try {
+      await api("/api/cpanel/runtimes/node", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_env: $("node-env").value, max_old_space_mb: Number($("node-heap").value), uv_threadpool_size: Number($("node-threads").value), tls_reject_unauthorized: $("node-tls").checked, npm_loglevel: $("node-loglevel").value }) });
+      toast("Konfigurasi Node.js disimpan (/etc/profile.d/rustpanel_node.sh)");
+    } catch (e) { toast(e.message); }
+  };
+  async function runNodeAct(action, target) {
+    toast(`Menjalankan Node.js ${action}...`);
+    try {
+      const r = await api("/api/cpanel/runtimes/node/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, target }) });
+      $("node-action-out").textContent = r.output || "OK"; $("node-action-out").classList.remove("hidden");
+      toast("Selesai"); loadNodeInfo();
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-node-install")) $("btn-node-install").onclick = () => runNodeAct("install_node", "");
+  if ($("btn-node-nvm")) $("btn-node-nvm").onclick = () => runNodeAct("nvm_use", $("node-nvm-ver").value.trim());
+  document.querySelectorAll(".node-glob-btn").forEach((b) => { b.onclick = () => runNodeAct("install_global", b.dataset.pkg); });
+
+  async function loadRustInfo() {
+    try {
+      const r = await api("/api/cpanel/runtimes/rust");
+      $("rust-rustc-ver").textContent = r.rustc_version || "Belum terpasang";
+      $("rust-cargo-ver").textContent = r.cargo_version || "N/A";
+      $("rust-toolchains").textContent = (r.toolchains || []).join(", ") || "-";
+      $("rust-comps-list").textContent = "Terpasang: " + ((r.components || []).join(", ") || "-");
+      const c = r.config || {};
+      $("rust-log").value = c.rust_log || "info";
+      $("rust-bt").value = c.rust_backtrace || "1";
+      $("rust-jobs").value = c.cargo_build_jobs || 2;
+      $("rust-inc").checked = c.cargo_incremental !== false;
+      $("rust-off").checked = !!c.cargo_offline;
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-rust-save")) $("btn-rust-save").onclick = async () => {
+    try {
+      await api("/api/cpanel/runtimes/rust", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rust_log: $("rust-log").value, rust_backtrace: $("rust-bt").value, cargo_build_jobs: Number($("rust-jobs").value), cargo_incremental: $("rust-inc").checked, cargo_offline: $("rust-off").checked }) });
+      toast("Konfigurasi Rust & Cargo disimpan (~/.cargo/config.toml)");
+    } catch (e) { toast(e.message); }
+  };
+  async function runRustAct(action, target) {
+    toast(`Menjalankan Rust ${action}...`);
+    try {
+      const r = await api("/api/cpanel/runtimes/rust/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, target }) });
+      $("rust-action-out").textContent = r.output || "OK"; $("rust-action-out").classList.remove("hidden");
+      toast("Selesai"); loadRustInfo();
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-rust-update")) $("btn-rust-update").onclick = () => runRustAct("update", "");
+  document.querySelectorAll(".rust-tc-btn").forEach((b) => { b.onclick = () => runRustAct("switch_toolchain", b.dataset.tc); });
+  document.querySelectorAll(".rust-comp-btn").forEach((b) => { b.onclick = () => runRustAct("add_component", b.dataset.comp); });
+
   async function loadFtpAccounts() {
     try {
       const r = await api("/api/cpanel/ftp");

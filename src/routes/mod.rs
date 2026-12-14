@@ -4,6 +4,7 @@ pub mod files;
 pub mod hosting;
 pub mod mail_ftp;
 pub mod pages;
+pub mod runtimes;
 pub mod system;
 pub mod terminal;
 
@@ -22,6 +23,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(domains::router())
         .merge(hosting::router())
         .merge(mail_ftp::router())
+        .merge(runtimes::router())
         .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
 }

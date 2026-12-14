@@ -6,7 +6,7 @@
   <title>cPanel — Rust Server Administrator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/xterm.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261214e" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261214g" />
 </head>
 <body>
   <div id="toast-container"></div>
@@ -314,6 +314,18 @@
                   <svg class="ico tool-group-chev" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
                 </div>
                 <div class="tool-grid">
+                  <button class="tool-card" data-go="php">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="6"/><path d="M7 10v4M7 10h2a1 1 0 0 1 0 2H7M12 9v5M12 11h2v3M16 10v4M16 10h2a1 1 0 0 1 0 2h-2"/></svg>
+                    <span>Alter PHP Config &amp; php.ini</span>
+                  </button>
+                  <button class="tool-card" data-go="nodejs">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><path d="M12 8v8"/></svg>
+                    <span>Node.js Manager</span>
+                  </button>
+                  <button class="tool-card" data-go="rustlang">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+                    <span>Rust Toolchain Manager</span>
+                  </button>
                   <button class="tool-card" data-go="terminal">
                     <svg class="ico-lg" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                     <span>Terminal Full Access</span>
@@ -932,6 +944,212 @@
           </div>
         </section>
 
+        <!-- TAB: PHP MANAGER & php.ini (Ezyro Alter PHP Config Style) -->
+        <section id="tab-php" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="6"/><path d="M7 10v4M7 10h2a1 1 0 0 1 0 2H7M12 9v5M12 11h2v3"/></svg>
+              <div>
+                <h2>Alter PHP Config — Versi PHP &amp; php.ini</h2>
+                <p class="muted">Pilih versi PHP, aktifkan/nonaktifkan fitur php.ini (display_errors, file_uploads, memory_limit, dll.), dan kelola ekstensi PHP.</p>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn small" onclick="switchTab('nodejs')">Node.js →</button>
+              <button class="btn small" onclick="switchTab('rustlang')">Rust →</button>
+            </div>
+          </div>
+
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>PHP Version &amp; Instalasi</h3>
+              <div class="spec-grid single-col" style="margin-bottom:12px">
+                <div class="spec-row"><span>PHP CLI Aktif</span><span id="php-cli-ver">Memuat...</span></div>
+                <div class="spec-row"><span>File php.ini</span><span><code id="php-ini-path">-</code></span></div>
+              </div>
+              <div class="toolbar-row">
+                <select id="php-ver-select"></select>
+                <button id="btn-php-switch" class="btn blue small">Set Versi Aktif</button>
+                <button id="btn-php-install" class="btn primary small">+ Install PHP-FPM</button>
+              </div>
+              <hr class="sep" />
+              <h3>Ekstensi PHP Terpasang</h3>
+              <div class="toolbar-row">
+                <input type="text" id="php-ext-name" placeholder="Nama ekstensi (mis. gd, intl, redis, bcmath)" />
+                <button id="btn-php-ext-inst" class="btn small">+ Install</button>
+                <button id="btn-php-ext-on" class="btn blue small">Enable</button>
+                <button id="btn-php-ext-off" class="btn danger small">Disable</button>
+              </div>
+              <div id="php-mods-list" class="panel-actions" style="max-height:150px;overflow:auto"></div>
+            </div>
+
+            <div class="card">
+              <h3>Editor Fitur php.ini (On / Off &amp; Limit)</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-display_errors" /> <span><b>display_errors</b> (Tampilkan error PHP)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-display_startup_errors" /> <span><b>display_startup_errors</b></span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-file_uploads" checked /> <span><b>file_uploads</b> (Izinkan upload file)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-allow_url_fopen" checked /> <span><b>allow_url_fopen</b></span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-allow_url_include" /> <span><b>allow_url_include</b></span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-short_open_tag" /> <span><b>short_open_tag</b> (&lt;? ?&gt;)</span></label>
+                </div>
+                <div class="grid cards-3">
+                  <label>memory_limit <input type="text" id="ini-memory_limit" value="256M" /></label>
+                  <label>upload_max_filesize <input type="text" id="ini-upload_max_filesize" value="64M" /></label>
+                  <label>post_max_size <input type="text" id="ini-post_max_size" value="64M" /></label>
+                </div>
+                <div class="grid cards-3">
+                  <label>max_execution_time (s) <input type="number" id="ini-max_execution_time" value="120" /></label>
+                  <label>max_input_vars <input type="number" id="ini-max_input_vars" value="3000" /></label>
+                  <label>date.timezone <input type="text" id="ini-date_timezone" value="Asia/Jakarta" /></label>
+                </div>
+                <button id="btn-php-ini-save" class="btn primary">Simpan php.ini &amp; Reload PHP-FPM</button>
+              </div>
+            </div>
+          </div>
+          <pre id="php-action-out" class="log-box hidden"></pre>
+        </section>
+
+        <!-- TAB: NODE.JS MANAGER -->
+        <section id="tab-nodejs" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><path d="M12 8v8"/></svg>
+              <div>
+                <h2>Node.js Runtime Manager</h2>
+                <p class="muted">Kelola versi Node.js, paket global (PM2, pnpm, yarn, TypeScript), dan variabel lingkungan runtime Node.js.</p>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn small" onclick="switchTab('php')">← PHP</button>
+              <button class="btn small" onclick="switchTab('rustlang')">Rust →</button>
+            </div>
+          </div>
+
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>Status &amp; Paket Global Node.js</h3>
+              <div class="spec-grid single-col" style="margin-bottom:12px">
+                <div class="spec-row"><span>Node.js</span><span id="node-ver">Memuat...</span></div>
+                <div class="spec-row"><span>NPM</span><span id="npm-ver">-</span></div>
+                <div class="spec-row"><span>PM2</span><span id="pm2-ver">-</span></div>
+                <div class="spec-row"><span>pnpm</span><span id="pnpm-ver">-</span></div>
+              </div>
+              <div class="panel-actions">
+                <button id="btn-node-install" class="btn primary small">+ Install Node.js &amp; NPM</button>
+                <button class="btn small node-glob-btn" data-pkg="pm2">+ PM2</button>
+                <button class="btn small node-glob-btn" data-pkg="pnpm">+ pnpm</button>
+                <button class="btn small node-glob-btn" data-pkg="yarn">+ yarn</button>
+                <button class="btn small node-glob-btn" data-pkg="typescript">+ TypeScript</button>
+              </div>
+              <div class="toolbar-row" style="margin-top:8px">
+                <input type="text" id="node-nvm-ver" placeholder="Switch versi via NVM (mis. 20 atau 22)" />
+                <button id="btn-node-nvm" class="btn blue small">NVM Install &amp; Use</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Konfigurasi Runtime Node.js (<code>/etc/profile.d/rustpanel_node.sh</code>)</h3>
+              <div class="form-stack">
+                <div class="grid cards-2">
+                  <label>NODE_ENV
+                    <select id="node-env">
+                      <option value="production">production</option>
+                      <option value="development">development</option>
+                    </select>
+                  </label>
+                  <label>NPM Log Level
+                    <select id="node-loglevel">
+                      <option value="warn">warn</option>
+                      <option value="info">info</option>
+                      <option value="silent">silent</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="grid cards-2">
+                  <label>Max Heap Memory (--max-old-space-size MB) <input type="number" id="node-heap" value="512" /></label>
+                  <label>UV_THREADPOOL_SIZE <input type="number" id="node-threads" value="4" /></label>
+                </div>
+                <label class="checkbox-inline"><input type="checkbox" id="node-tls" checked /> <span><b>NODE_TLS_REJECT_UNAUTHORIZED=1</b> (Verifikasi SSL ketat)</span></label>
+                <button id="btn-node-save" class="btn primary">Simpan Konfigurasi Node.js</button>
+              </div>
+            </div>
+          </div>
+          <pre id="node-action-out" class="log-box hidden"></pre>
+        </section>
+
+        <!-- TAB: RUST TOOLCHAIN MANAGER -->
+        <section id="tab-rustlang" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+              <div>
+                <h2>Rust Toolchain &amp; Cargo Manager</h2>
+                <p class="muted">Kelola toolchain Rustup (stable/nightly/beta), komponen (clippy/rustfmt), dan optimasi build Cargo untuk server.</p>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn small" onclick="switchTab('php')">← PHP</button>
+              <button class="btn small" onclick="switchTab('nodejs')">Node.js →</button>
+            </div>
+          </div>
+
+          <div class="grid cards-2">
+            <div class="card">
+              <h3>Rustup Toolchain &amp; Komponen</h3>
+              <div class="spec-grid single-col" style="margin-bottom:12px">
+                <div class="spec-row"><span>rustc</span><span id="rust-rustc-ver">Memuat...</span></div>
+                <div class="spec-row"><span>cargo</span><span id="rust-cargo-ver">-</span></div>
+                <div class="spec-row"><span>Toolchains</span><span id="rust-toolchains">-</span></div>
+              </div>
+              <div class="panel-actions">
+                <button class="btn small rust-tc-btn" data-tc="stable">Use stable</button>
+                <button class="btn small rust-tc-btn" data-tc="nightly">Use nightly</button>
+                <button class="btn small rust-tc-btn" data-tc="beta">Use beta</button>
+                <button id="btn-rust-update" class="btn blue small">rustup update</button>
+              </div>
+              <hr class="sep" />
+              <h3>Komponen Rustup</h3>
+              <div class="panel-actions">
+                <button class="btn small rust-comp-btn" data-comp="clippy">+ clippy</button>
+                <button class="btn small rust-comp-btn" data-comp="rustfmt">+ rustfmt</button>
+                <button class="btn small rust-comp-btn" data-comp="rust-src">+ rust-src</button>
+              </div>
+              <div id="rust-comps-list" class="muted small-text"></div>
+            </div>
+
+            <div class="card">
+              <h3>Cargo &amp; Runtime Flags (<code>~/.cargo/config.toml</code>)</h3>
+              <div class="form-stack">
+                <div class="grid cards-3">
+                  <label>RUST_LOG
+                    <select id="rust-log">
+                      <option value="info">info</option>
+                      <option value="debug">debug</option>
+                      <option value="warn">warn</option>
+                      <option value="error">error</option>
+                      <option value="trace">trace</option>
+                    </select>
+                  </label>
+                  <label>RUST_BACKTRACE
+                    <select id="rust-bt">
+                      <option value="1">1 (Short)</option>
+                      <option value="full">full</option>
+                      <option value="0">0 (Off)</option>
+                    </select>
+                  </label>
+                  <label>CARGO_BUILD_JOBS <input type="number" id="rust-jobs" value="2" min="1" max="16" /></label>
+                </div>
+                <label class="checkbox-inline"><input type="checkbox" id="rust-inc" checked /> <span><b>CARGO_INCREMENTAL=1</b> (Build inkremental lebih cepat)</span></label>
+                <label class="checkbox-inline"><input type="checkbox" id="rust-off" /> <span><b>CARGO_NET_OFFLINE</b> (Mode offline tanpa unduh crates)</span></label>
+                <button id="btn-rust-save" class="btn primary">Simpan Konfigurasi Rust &amp; Cargo</button>
+              </div>
+            </div>
+          </div>
+          <pre id="rust-action-out" class="log-box hidden"></pre>
+        </section>
+
         <!-- TAB: SOFTWARE & ADVANCED (Apps, Stack Installer, Cron) -->
         <section id="tab-software" class="tab-panel">
           <div class="mod-header">
@@ -1108,6 +1326,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214f"></script>
+  <script src="/static/js/app.js?v=20261214g"></script>
 </body>
 </html>
