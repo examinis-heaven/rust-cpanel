@@ -547,6 +547,10 @@
         ? vers.map((v) => `<option value="${v}" ${v === r.selected_version ? "selected" : ""}>PHP ${v}</option>`).join("")
         : `<option value="">Belum ada PHP terpasang</option>`;
       const ini = r.ini || {};
+      $("ini-opcache_enable").checked = ini["opcache.enable"] !== undefined ? isOn(ini["opcache.enable"]) : true;
+      $("ini-log_errors").checked = ini.log_errors !== undefined ? isOn(ini.log_errors) : true;
+      $("ini-expose_php").checked = isOn(ini.expose_php);
+      $("ini-session_httponly").checked = ini["session.cookie_httponly"] !== undefined ? isOn(ini["session.cookie_httponly"]) : true;
       $("ini-display_errors").checked = isOn(ini.display_errors);
       $("ini-display_startup_errors").checked = isOn(ini.display_startup_errors);
       $("ini-file_uploads").checked = ini.file_uploads !== undefined ? isOn(ini.file_uploads) : true;
@@ -557,15 +561,21 @@
       $("ini-upload_max_filesize").value = ini.upload_max_filesize || "64M";
       $("ini-post_max_size").value = ini.post_max_size || "64M";
       $("ini-max_execution_time").value = ini.max_execution_time || "120";
-      $("ini-max_input_vars").value = ini.max_input_vars || "3000";
+      $("ini-max_input_vars").value = ini.max_input_vars || "5000";
       $("ini-date_timezone").value = ini["date.timezone"] || "Asia/Jakarta";
       $("php-mods-list").innerHTML = (r.modules || []).map((m) => `<span class="badge">${m}</span>`).join("") || "<span class='muted small-text'>Belum ada ekstensi PHP</span>";
+      loadProjectRuntimes();
     } catch (e) { toast(e.message); }
   }
   if ($("php-ver-select")) $("php-ver-select").onchange = () => { if ($("php-ver-select").value) loadPhpInfo($("php-ver-select").value); };
+  if ($("btn-php-modern-preset")) $("btn-php-modern-preset").onclick = () => runPhpAct("apply_modern_preset", $("php-ver-select").value);
   if ($("btn-php-ini-save")) $("btn-php-ini-save").onclick = async () => {
     try {
       const settings = {
+        "opcache.enable": $("ini-opcache_enable").checked ? "1" : "0",
+        log_errors: $("ini-log_errors").checked ? "On" : "Off",
+        expose_php: $("ini-expose_php").checked ? "On" : "Off",
+        "session.cookie_httponly": $("ini-session_httponly").checked ? "1" : "0",
         display_errors: $("ini-display_errors").checked ? "On" : "Off",
         display_startup_errors: $("ini-display_startup_errors").checked ? "On" : "Off",
         file_uploads: $("ini-file_uploads").checked ? "On" : "Off",
@@ -610,6 +620,7 @@
       $("node-heap").value = c.max_old_space_mb || 512;
       $("node-threads").value = c.uv_threadpool_size || 4;
       $("node-tls").checked = c.tls_reject_unauthorized !== false;
+      loadProjectRuntimes();
     } catch (e) { toast(e.message); }
   }
   if ($("btn-node-save")) $("btn-node-save").onclick = async () => {
@@ -643,6 +654,7 @@
       $("rust-jobs").value = c.cargo_build_jobs || 2;
       $("rust-inc").checked = c.cargo_incremental !== false;
       $("rust-off").checked = !!c.cargo_offline;
+      loadProjectRuntimes();
     } catch (e) { toast(e.message); }
   }
   if ($("btn-rust-save")) $("btn-rust-save").onclick = async () => {
@@ -662,6 +674,68 @@
   if ($("btn-rust-update")) $("btn-rust-update").onclick = () => runRustAct("update", "");
   document.querySelectorAll(".rust-tc-btn").forEach((b) => { b.onclick = () => runRustAct("switch_toolchain", b.dataset.tc); });
   document.querySelectorAll(".rust-comp-btn").forEach((b) => { b.onclick = () => runRustAct("add_component", b.dataset.comp); });
+
+  // PER-PROJECT RUNTIME SELECTOR (PHP / Node.js / Rust)
+  async function loadProjectRuntimes() {
+    try {
+      const r = await api("/api/cpanel/runtimes/projects");
+      const projs = r.projects || [];
+      const phpVers = r.php_versions || [];
+      const nodeVers = r.node_versions || [];
+      const rustTcs = r.rust_toolchains || [];
+
+      if ($("proj-paths-datalist")) {
+        $("proj-paths-datalist").innerHTML = projs.map((p) => `<option value="${p.path}">${p.name}</option>`).join("");
+      }
+      if ($("proj-php-ver")) {
+        $("proj-php-ver").innerHTML = `<option value="default">Default Server</option>` + phpVers.map((v) => `<option value="${v}">PHP ${v}</option>`).join("");
+      }
+      if ($("node-vers-datalist")) {
+        $("node-vers-datalist").innerHTML = `<option value="default"></option>` + nodeVers.map((v) => `<option value="${v}"></option>`).join("");
+      }
+      if ($("rust-tcs-datalist")) {
+        $("rust-tcs-datalist").innerHTML = `<option value="default"></option>` + rustTcs.map((v) => `<option value="${v}"></option>`).join("");
+      }
+
+      const renderRows = (tbodyId, field, pickFn) => {
+        const tb = $(tbodyId);
+        if (!tb) return;
+        tb.innerHTML = projs.length ? projs.map((p) => {
+          const val = p[field] || "Default Server";
+          const escPath = p.path.replace(/'/g, "\\'");
+          return `<tr>
+            <td><b>${p.name}</b></td>
+            <td><code>${p.path}</code></td>
+            <td><span class="badge">${val}</span></td>
+            <td>
+              <button class="btn blue small" onclick="window.${pickFn}('${escPath}','${(p[field] || "").replace(/'/g, "\\'")}')">Ubah</button>
+              <button class="btn danger small" onclick="window.__delProjRt('${escPath}')">✕</button>
+            </td>
+          </tr>`;
+        }).join("") : `<tr><td colspan="4" class="muted" style="text-align:center;padding:12px">Belum ada project terdaftar. Masukkan path folder project di atas.</td></tr>`;
+      };
+      renderRows("proj-php-tbody", "php_version", "__pickProjPhp");
+      renderRows("proj-node-tbody", "node_version", "__pickProjNode");
+      renderRows("proj-rust-tbody", "rust_version", "__pickProjRust");
+    } catch (_) {}
+  }
+  window.__pickProjPhp = (path, v) => { $("proj-php-path").value = path; $("proj-php-ver").value = v || "default"; };
+  window.__pickProjNode = (path, v) => { $("proj-node-path").value = path; $("proj-node-ver").value = v || "default"; };
+  window.__pickProjRust = (path, v) => { $("proj-rust-path").value = path; $("proj-rust-ver").value = v || "default"; };
+  window.__delProjRt = async (path) => {
+    await api("/api/cpanel/runtimes/projects/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+    toast("Project dihapus dari daftar"); loadProjectRuntimes();
+  };
+  async function saveProjRuntime(payload) {
+    try {
+      const r = await api("/api/cpanel/runtimes/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      toast(r.summary || "Versi project disimpan");
+      loadProjectRuntimes();
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-proj-php-save")) $("btn-proj-php-save").onclick = () => saveProjRuntime({ path: $("proj-php-path").value.trim(), php_version: $("proj-php-ver").value });
+  if ($("btn-proj-node-save")) $("btn-proj-node-save").onclick = () => saveProjRuntime({ path: $("proj-node-path").value.trim(), node_version: $("proj-node-ver").value.trim() || "default" });
+  if ($("btn-proj-rust-save")) $("btn-proj-rust-save").onclick = () => saveProjRuntime({ path: $("proj-rust-path").value.trim(), rust_version: $("proj-rust-ver").value.trim() || "default" });
 
   async function loadFtpAccounts() {
     try {

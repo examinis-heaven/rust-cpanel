@@ -984,14 +984,21 @@
             </div>
 
             <div class="card">
-              <h3>Editor Fitur php.ini (On / Off &amp; Limit)</h3>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                <h3 style="margin:0;border:none;padding:0">Editor Fitur php.ini (Standar Web Modern)</h3>
+                <button id="btn-php-modern-preset" class="btn blue small">⚡ Terapkan Standar Web Modern</button>
+              </div>
               <div class="form-stack">
                 <div class="grid cards-2">
-                  <label class="checkbox-inline"><input type="checkbox" id="ini-display_errors" /> <span><b>display_errors</b> (Tampilkan error PHP)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-opcache_enable" checked /> <span><b>opcache.enable</b> (Performa tinggi)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-log_errors" checked /> <span><b>log_errors</b> (Catat error ke log)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-expose_php" /> <span><b>expose_php</b> (Matikan untuk keamanan)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-session_httponly" checked /> <span><b>session.cookie_httponly</b> (Anti-XSS)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-display_errors" /> <span><b>display_errors</b> (Tampilkan error)</span></label>
                   <label class="checkbox-inline"><input type="checkbox" id="ini-display_startup_errors" /> <span><b>display_startup_errors</b></span></label>
-                  <label class="checkbox-inline"><input type="checkbox" id="ini-file_uploads" checked /> <span><b>file_uploads</b> (Izinkan upload file)</span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-file_uploads" checked /> <span><b>file_uploads</b> (Izinkan upload)</span></label>
                   <label class="checkbox-inline"><input type="checkbox" id="ini-allow_url_fopen" checked /> <span><b>allow_url_fopen</b></span></label>
-                  <label class="checkbox-inline"><input type="checkbox" id="ini-allow_url_include" /> <span><b>allow_url_include</b></span></label>
+                  <label class="checkbox-inline"><input type="checkbox" id="ini-allow_url_include" /> <span><b>allow_url_include</b> (Off = Aman)</span></label>
                   <label class="checkbox-inline"><input type="checkbox" id="ini-short_open_tag" /> <span><b>short_open_tag</b> (&lt;? ?&gt;)</span></label>
                 </div>
                 <div class="grid cards-3">
@@ -1001,13 +1008,30 @@
                 </div>
                 <div class="grid cards-3">
                   <label>max_execution_time (s) <input type="number" id="ini-max_execution_time" value="120" /></label>
-                  <label>max_input_vars <input type="number" id="ini-max_input_vars" value="3000" /></label>
+                  <label>max_input_vars <input type="number" id="ini-max_input_vars" value="5000" /></label>
                   <label>date.timezone <input type="text" id="ini-date_timezone" value="Asia/Jakarta" /></label>
                 </div>
                 <button id="btn-php-ini-save" class="btn primary">Simpan php.ini &amp; Reload PHP-FPM</button>
               </div>
             </div>
           </div>
+
+          <div class="card">
+            <h3>Versi PHP per Project (MultiPHP — <code>.php-version</code> &amp; Nginx)</h3>
+            <p class="muted small-text" style="margin-top:0">Pilih versi PHP khusus untuk tiap folder project. Otomatis membuat <code>.php-version</code> dan menyinkronkan socket PHP-FPM di Nginx jika site tersedia.</p>
+            <div class="toolbar-row">
+              <input type="text" id="proj-php-path" list="proj-paths-datalist" placeholder="/var/www/proyek-saya" />
+              <select id="proj-php-ver" style="max-width:190px"></select>
+              <button id="btn-proj-php-save" class="btn primary small">Terapkan ke Project</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Project</th><th>Folder</th><th>PHP Aktif</th><th>Aksi</th></tr></thead>
+                <tbody id="proj-php-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <datalist id="proj-paths-datalist"></datalist>
           <pre id="php-action-out" class="log-box hidden"></pre>
         </section>
 
@@ -1074,6 +1098,23 @@
                 <label class="checkbox-inline"><input type="checkbox" id="node-tls" checked /> <span><b>NODE_TLS_REJECT_UNAUTHORIZED=1</b> (Verifikasi SSL ketat)</span></label>
                 <button id="btn-node-save" class="btn primary">Simpan Konfigurasi Node.js</button>
               </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Versi Node.js per Project (<code>.nvmrc</code> &amp; <code>.node-version</code>)</h3>
+            <p class="muted small-text" style="margin-top:0">Tetapkan versi Node.js khusus per folder project. Otomatis menulis <code>.nvmrc</code> dan <code>.node-version</code>.</p>
+            <div class="toolbar-row">
+              <input type="text" id="proj-node-path" list="proj-paths-datalist" placeholder="/var/www/app-node" />
+              <input type="text" id="proj-node-ver" list="node-vers-datalist" placeholder="22 / 20 / 18 / default" style="max-width:190px" />
+              <button id="btn-proj-node-save" class="btn primary small">Terapkan ke Project</button>
+            </div>
+            <datalist id="node-vers-datalist"></datalist>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Project</th><th>Folder</th><th>Node.js Aktif</th><th>Aksi</th></tr></thead>
+                <tbody id="proj-node-tbody"></tbody>
+              </table>
             </div>
           </div>
           <pre id="node-action-out" class="log-box hidden"></pre>
@@ -1145,6 +1186,23 @@
                 <label class="checkbox-inline"><input type="checkbox" id="rust-off" /> <span><b>CARGO_NET_OFFLINE</b> (Mode offline tanpa unduh crates)</span></label>
                 <button id="btn-rust-save" class="btn primary">Simpan Konfigurasi Rust &amp; Cargo</button>
               </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Toolchain Rust per Project (<code>rust-toolchain.toml</code>)</h3>
+            <p class="muted small-text" style="margin-top:0">Tetapkan versi/channel Rust khusus per project (mis. <code>stable</code>, <code>nightly</code>, <code>1.84.0</code>). <code>rustup</code> otomatis memakai versi tersebut saat build di folder project.</p>
+            <div class="toolbar-row">
+              <input type="text" id="proj-rust-path" list="proj-paths-datalist" placeholder="/root/my-rust-api" />
+              <input type="text" id="proj-rust-ver" list="rust-tcs-datalist" placeholder="stable / nightly / beta / 1.84.0" style="max-width:210px" />
+              <button id="btn-proj-rust-save" class="btn primary small">Terapkan ke Project</button>
+            </div>
+            <datalist id="rust-tcs-datalist"></datalist>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Project</th><th>Folder</th><th>Rust Toolchain</th><th>Aksi</th></tr></thead>
+                <tbody id="proj-rust-tbody"></tbody>
+              </table>
             </div>
           </div>
           <pre id="rust-action-out" class="log-box hidden"></pre>
@@ -1326,6 +1384,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214g"></script>
+  <script src="/static/js/app.js?v=20261214h"></script>
 </body>
 </html>
