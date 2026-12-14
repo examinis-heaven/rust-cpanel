@@ -8,10 +8,10 @@ pub mod runtimes;
 pub mod system;
 pub mod terminal;
 
-use axum::{middleware, Router};
+use axum::{extract::DefaultBodyLimit, middleware, Router};
 use std::sync::Arc;
 
-use crate::state::{security_headers_middleware, AppState};
+use crate::state::{rate_limit_middleware, security_headers_middleware, AppState};
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -24,6 +24,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(hosting::router())
         .merge(mail_ftp::router())
         .merge(runtimes::router())
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(state.clone(), rate_limit_middleware))
         .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
 }

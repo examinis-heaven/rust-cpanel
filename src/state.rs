@@ -1,11 +1,14 @@
 use axum::{
-    extract::Request,
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
     Json,
 };
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::config::load_config;
 use crate::security::{constant_time_eq, validate_ws_origin, SecurityState, SessionInfo};
@@ -14,10 +17,16 @@ use crate::terminal::TerminalManager;
 
 pub const SESSION_COOKIE: &str = "panel_session";
 
+pub struct RateBucket {
+    pub count: u32,
+    pub window_start: Instant,
+}
+
 pub struct AppState {
     pub sec: SecurityState,
     pub metrics: MetricsCollector,
     pub term: TerminalManager,
+    pub rate_limits: Mutex<HashMap<String, RateBucket>>,
 }
 
 impl AppState {
@@ -26,6 +35,31 @@ impl AppState {
             sec: SecurityState::new(),
             metrics: MetricsCollector::new(),
             term: TerminalManager::new(),
+            rate_limits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn check_rate_limit(&self, key: &str, max_req: u32, window: Duration) -> Result<(), u64> {
+        let now = Instant::now();
+        let mut map = self.rate_limits.lock().unwrap();
+        if map.len() > 4096 {
+            map.retain(|_, b| now.duration_since(b.window_start) < Duration::from_secs(120));
+        }
+        let entry = map.entry(key.to_string()).or_insert(RateBucket {
+            count: 0,
+            window_start: now,
+        });
+        let elapsed = now.duration_since(entry.window_start);
+        if elapsed >= window {
+            entry.count = 1;
+            entry.window_start = now;
+            Ok(())
+        } else if entry.count >= max_req {
+            let retry_after = (window - elapsed).as_secs().max(1);
+            Err(retry_after)
+        } else {
+            entry.count += 1;
+            Ok(())
         }
     }
 }
@@ -119,7 +153,39 @@ pub fn require_ws_auth(state: &AppState, headers: &HeaderMap) -> Option<SessionI
     state.sec.get_session(&token, cfg.session_timeout_minutes)
 }
 
-/// Global hardened security headers middleware (OWASP recommended).
+/// Global rate-limiting middleware (returns 429 Too Many Requests + Retry-After on flood / brute-force).
+pub async fn rate_limit_middleware(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    let ip = real_client_ip(req.headers(), addr);
+    let is_auth = path == "/api/login" || path == "/api/auth/verify-2fa";
+    let (bucket_key, limit, window) = if is_auth {
+        (format!("auth:{}", ip), 15u32, Duration::from_secs(60))
+    } else {
+        (format!("gen:{}", ip), 150u32, Duration::from_secs(10))
+    };
+    if let Err(retry_after) = st.check_rate_limit(&bucket_key, limit, window) {
+        let mut res = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "detail": "Terlalu banyak permintaan (Rate limit aktif). Coba lagi sebentar.",
+                "retry_after": retry_after
+            })),
+        )
+            .into_response();
+        if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
+            res.headers_mut().insert(header::RETRY_AFTER, v);
+        }
+        return res;
+    }
+    next.run(req).await
+}
+
+/// Global hardened security headers middleware (OWASP recommended + CSP).
 pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     let is_https = is_https_request(req.headers());
     let mut res = next.run(req).await;
@@ -133,6 +199,12 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     h.insert(
         header::HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("geolocation=(), microphone=(), camera=()"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        ),
     );
     if is_https {
         h.insert(

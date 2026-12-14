@@ -17,8 +17,9 @@ hmac = "0.12"
 pbkdf2 = "0.12"
 rand = "0.8"
 base64 = "0.22"
+flate2 = "1"
 
 [profile.release]
-opt-level = 1
+opt-level = 3
 lto = false
 strip = true

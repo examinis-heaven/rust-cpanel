@@ -47,7 +47,12 @@ async fn main() {
     let app = routes::build_router(state);
 
     println!("[OK] Rust Server Panel berjalan di http://{}", addr);
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let socket = tokio::net::TcpSocket::new_v4().expect("Gagal membuat TCP socket");
+    let _ = socket.set_reuseaddr(true);
+    let _ = socket.set_nodelay(true);
+    socket.bind(addr).expect("Gagal bind alamat server");
+    // Larger listen backlog (1024) prevents TCP accept-queue saturation under high concurrency
+    let listener = socket.listen(1024).expect("Gagal listen pada socket");
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
