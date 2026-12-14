@@ -446,6 +446,7 @@
         <td>
           <div class="panel-actions" style="margin:0">
             <a class="btn small" href="https://${s.name}" target="_blank" rel="noopener">Open ↗</a>
+            <button class="btn small" onclick="window.__refreshDns('${s.name}')">🔄 Refresh DNS</button>
             <a class="btn blue small" href="/filemanager?path=${encodeURIComponent(s.docroot)}" target="_blank" rel="noopener">File Manager</a>
             <button class="btn small" onclick="window.__editNginx('${s.name}')">Nginx</button>
             <button class="btn danger small" onclick="window.__delDom('${s.name}')">Delete</button>
@@ -477,6 +478,13 @@
     } catch (e) { toast(e.message); }
   }
   window.__delRed = async (id) => { await api(`/api/cpanel/redirects/${id}`, { method: "DELETE" }); toast("Redirect dihapus"); loadCpanel(); };
+  window.__refreshDns = async (dom) => {
+    toast(`Purge & pre-warm DNS cache untuk ${dom}...`);
+    try {
+      const r = await api("/api/cpanel/domains/dns-refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domain: dom }) });
+      toast(r.summary || `DNS ${dom} berhasil di-refresh`);
+    } catch (e) { toast(e.message); }
+  };
   window.__delPriv = async (id) => { await api(`/api/cpanel/dir-privacy/${id}`, { method: "DELETE" }); toast("Proteksi direktori dihapus"); loadCpanel(); };
   if ($("btn-red-add")) $("btn-red-add").onclick = async () => {
     try {

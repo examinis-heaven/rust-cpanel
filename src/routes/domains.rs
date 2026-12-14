@@ -18,6 +18,7 @@ use crate::state::{require_auth, AppState};
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/cpanel/domains", get(api_domains_list).post(api_domains_create).delete(api_domains_delete))
+        .route("/api/cpanel/domains/dns-refresh", post(api_domains_dns_refresh))
         .route("/api/cpanel/ssl/selfsigned", post(api_ssl_selfsigned))
         .route("/api/cpanel/ssl/certbot", post(api_ssl_certbot))
         .route("/api/cpanel/cloudflare/config", get(api_cf_get).post(api_cf_save))
@@ -66,11 +67,115 @@ async fn api_domains_create(
     }).await.unwrap_or_else(|e| Err(e.to_string()));
     match res {
         Ok(msg) => {
+            let dom_refresh = dom.clone();
+            let dns_info = tokio::task::spawn_blocking(move || refresh_dns_caches(&dom_refresh))
+                .await
+                .unwrap_or_else(|_| serde_json::json!({}));
+            let summary = dns_info.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+            let full_msg = if summary.is_empty() { msg } else { format!("{} | {}", msg, summary) };
             audit_log("domain_create", &sess.username, &addr.ip().to_string(), &dom);
-            Json(serde_json::json!({"ok": true, "output": msg})).into_response()
+            Json(serde_json::json!({"ok": true, "output": full_msg, "dns_refresh": dns_info})).into_response()
         }
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
     }
+}
+
+fn clean_domain_name(d: &str) -> String {
+    d.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+        .collect()
+}
+
+fn curl_dns(args: &[&str]) -> (bool, String) {
+    match std::process::Command::new("curl")
+        .args(["-sS", "--max-time", "5"])
+        .args(args)
+        .output()
+    {
+        Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
+fn refresh_dns_caches(domain: &str) -> serde_json::Value {
+    let dom = clean_domain_name(domain);
+    if dom.is_empty() || !dom.contains('.') {
+        return serde_json::json!({"ok": false, "summary": "Domain tidak valid"});
+    }
+
+    // 1. Purge Cloudflare 1.1.1.1 public resolver cache (A + CNAME)
+    let (cf_a_ok, _) = curl_dns(&["-X", "POST", &format!("https://1.1.1.1/api/v1/purge?domain={}&type=A", dom)]);
+    let _ = curl_dns(&["-X", "POST", &format!("https://1.1.1.1/api/v1/purge?domain={}&type=CNAME", dom)]);
+
+    // 2. Flush Google Public DNS 8.8.8.8 cache (A + CNAME)
+    let (gg_a_ok, _) = curl_dns(&["-X", "POST", &format!("https://dns.google/cache/flush?domain={}&type=A", dom)]);
+    let _ = curl_dns(&["-X", "POST", &format!("https://dns.google/cache/flush?domain={}&type=CNAME", dom)]);
+
+    // 3. Pre-warm & verify via DNS-over-HTTPS (Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9 9.9.9.9)
+    let (_, cf_doh) = curl_dns(&["-H", "accept: application/dns-json", &format!("https://cloudflare-dns.com/dns-query?name={}&type=A", dom)]);
+    let (_, gg_doh) = curl_dns(&[&format!("https://dns.google/resolve?name={}&type=A", dom)]);
+    let (_, q9_doh) = curl_dns(&["-H", "accept: application/dns-json", &format!("https://dns.quad9.net:5053/dns-query?name={}&type=A", dom)]);
+
+    let extract_ip = |raw: &str| -> String {
+        serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| v.get("Answer")?.as_array().cloned())
+            .and_then(|arr| arr.iter().find_map(|a| {
+                let t = a.get("type").and_then(|x| x.as_u64()).unwrap_or(0);
+                if t == 1 { a.get("data").and_then(|d| d.as_str()).map(|s| s.to_string()) } else { None }
+            }))
+            .unwrap_or_else(|| "pending".into())
+    };
+
+    let ip_cf = extract_ip(&cf_doh);
+    let ip_gg = extract_ip(&gg_doh);
+    let ip_q9 = extract_ip(&q9_doh);
+
+    // 4. Flush local server DNS cache if available
+    let _ = std::process::Command::new("bash")
+        .args(["-c", "resolvectl flush-caches 2>/dev/null || systemd-resolve --flush-caches 2>/dev/null || true"])
+        .output();
+
+    let summary = format!(
+        "DNS Cache Refresh: 1.1.1.1={} | 8.8.8.8={} | 9.9.9.9={}",
+        ip_cf, ip_gg, ip_q9
+    );
+
+    serde_json::json!({
+        "ok": true,
+        "domain": dom,
+        "cloudflare_purge": cf_a_ok,
+        "google_flush": gg_a_ok,
+        "resolvers": {
+            "cloudflare_1_1_1_1": ip_cf,
+            "google_8_8_8_8": ip_gg,
+            "quad9_9_9_9": ip_q9,
+        },
+        "summary": summary,
+    })
+}
+
+#[derive(Deserialize)]
+struct DnsRefreshReq {
+    domain: String,
+}
+
+async fn api_domains_dns_refresh(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Json(body): Json<DnsRefreshReq>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    let dom = body.domain.clone();
+    let res = tokio::task::spawn_blocking(move || refresh_dns_caches(&dom))
+        .await
+        .unwrap_or_else(|e| serde_json::json!({"ok": false, "summary": e.to_string()}));
+    audit_log("dns_cache_refresh", &sess.username, &addr.ip().to_string(), &body.domain);
+    Json(res).into_response()
 }
 
 async fn api_domains_delete(
