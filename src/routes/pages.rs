@@ -20,6 +20,7 @@ use crate::state::AppState;
 struct CachedAsset {
     raw: Bytes,
     gzip: Bytes,
+    brotli: Bytes,
     etag: String,
     mime: &'static str,
     cache_control: &'static str,
@@ -81,9 +82,16 @@ fn load_cached_asset(
     let _ = enc.write_all(&bytes);
     let gz_bytes = enc.finish().unwrap_or_default();
 
+    let mut br_buf = Vec::with_capacity(bytes.len() / 5);
+    {
+        let mut br_enc = brotli::CompressorWriter::new(&mut br_buf, 4096, 5, 22);
+        let _ = br_enc.write_all(&bytes);
+    }
+
     let asset = Arc::new(CachedAsset {
         raw: Bytes::from(bytes),
         gzip: Bytes::from(gz_bytes),
+        brotli: Bytes::from(br_buf),
         etag,
         mime,
         cache_control,
@@ -112,14 +120,17 @@ fn build_asset_response(headers: &HeaderMap, asset: Arc<CachedAsset>) -> Respons
         }
     }
 
-    let accepts_gzip = headers
+    let ae = headers
         .get(header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_ascii_lowercase().contains("gzip"))
-        .unwrap_or(false);
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
 
-    let use_gzip = accepts_gzip && !asset.gzip.is_empty() && asset.gzip.len() < asset.raw.len();
-    let body = if use_gzip {
+    let use_br = ae.contains("br") && !asset.brotli.is_empty() && asset.brotli.len() < asset.raw.len();
+    let use_gzip = !use_br && ae.contains("gzip") && !asset.gzip.is_empty() && asset.gzip.len() < asset.raw.len();
+    let body = if use_br {
+        asset.brotli.clone()
+    } else if use_gzip {
         asset.gzip.clone()
     } else {
         asset.raw.clone()
@@ -133,7 +144,9 @@ fn build_asset_response(headers: &HeaderMap, asset: Arc<CachedAsset>) -> Respons
     if let Ok(et) = HeaderValue::from_str(&asset.etag) {
         h.insert(header::ETAG, et);
     }
-    if use_gzip {
+    if use_br {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
+    } else if use_gzip {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
     res

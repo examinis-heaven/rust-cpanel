@@ -217,7 +217,7 @@ pub fn install_stack(stack: &str) -> Result<String, String> {
         "rust-axum-starter" => {
             let dir = Path::new("/var/www/rust-starter");
             fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
-            fs::write(dir.join("Cargo.toml"), "[package]\nname = \"rust-starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\naxum = \"0.7\"\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\"] }\nrusqlite = \"0.32\"\n").map_err(|e| e.to_string())?;
+            fs::write(dir.join("Cargo.toml"), "[package]\nname = \"rust-starter\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\naxum = \"0.7\"\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\"] }\nrusqlite = \"0.44\"\n").map_err(|e| e.to_string())?;
             fs::write(dir.join("src/main.rs"), "use axum::{routing::get, Router};\n#[tokio::main]\nasync fn main() {\n    let app = Router::new().route(\"/\", get(|| async { \"Hello from Rust + SQLite Server!\" }));\n    let l = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n    axum::serve(l, app).await.unwrap();\n}\n").map_err(|e| e.to_string())?;
             Ok("Template Rust Axum + SQLite dibuat di /var/www/rust-starter".into())
         }
@@ -558,7 +558,7 @@ pub fn sqlite_query(db_path: &str, sql: &str) -> Result<serde_json::Value, Strin
     let upper = trimmed.to_uppercase();
     if upper.starts_with("SELECT") || upper.starts_with("PRAGMA") || upper.starts_with("EXPLAIN") {
         let mut stmt = conn.prepare(trimmed).map_err(|e| e.to_string())?;
-        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let cols: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         let mut rows_out = Vec::new();
         let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
