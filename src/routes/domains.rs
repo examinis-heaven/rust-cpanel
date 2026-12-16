@@ -65,20 +65,61 @@ async fn api_domains_create(
     Json(body): Json<DomainCreateReq>,
 ) -> Response {
     let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
-    let dom = body.domain.clone();
+    let dom = clean_domain_name(&body.domain);
+    let auto_cf = body.auto_cf_dns;
     let res = tokio::task::spawn_blocking(move || {
         cpanel::create_domain(&body.domain, &body.mode, body.proxy_port, body.listen_port, body.add_hosts, body.auto_cf_dns)
     }).await.unwrap_or_else(|e| Err(e.to_string()));
     match res {
         Ok(msg) => {
-            let dom_refresh = dom.clone();
-            let dns_info = tokio::task::spawn_blocking(move || refresh_dns_caches(&dom_refresh))
-                .await
-                .unwrap_or_else(|_| serde_json::json!({}));
-            let summary = dns_info.get("summary").and_then(|v| v.as_str()).unwrap_or("");
-            let full_msg = if summary.is_empty() { msg } else { format!("{} | {}", msg, summary) };
+            let dom_cf = dom.clone();
+            let extra = tokio::task::spawn_blocking(move || {
+                let mut parts: Vec<String> = Vec::new();
+                if auto_cf {
+                    let cf = load_config().cloudflare;
+                    let tok = cf.api_token.trim().to_string();
+                    let tid = if !cf.tunnel_id.trim().is_empty() { cf.tunnel_id.trim().to_string() } else { detect_tunnel_id_from_cfg() };
+                    if !tok.is_empty() && !tid.is_empty() {
+                        if let Ok(zv) = cf_api_call(&tok, "GET", "/zones?per_page=50", None) {
+                            if let Some(arr) = zv.get("result").and_then(|r| r.as_array()) {
+                                // Find longest matching zone suffix (supports multi-domain subdomains!)
+                                let matched = arr.iter()
+                                    .filter_map(|z| {
+                                        let name = z.get("name")?.as_str()?;
+                                        let id = z.get("id")?.as_str()?;
+                                        if dom_cf == name || dom_cf.ends_with(&format!(".{}", name)) {
+                                            Some((name.len(), id.to_string(), name.to_string()))
+                                        } else { None }
+                                    })
+                                    .max_by_key(|x| x.0);
+                                if let Some((_, zid, zname)) = matched {
+                                    let target = format!("{}.cfargotunnel.com", tid);
+                                    let payload = serde_json::json!({
+                                        "type": "CNAME",
+                                        "name": dom_cf,
+                                        "content": target,
+                                        "ttl": 1,
+                                        "proxied": true
+                                    }).to_string();
+                                    if let Ok(cr) = cf_api_call(&tok, "POST", &format!("/zones/{}/dns_records", zid), Some(&payload)) {
+                                        if cr.get("success").and_then(|x| x.as_bool()) == Some(true) {
+                                            parts.push(format!("CF API DNS ({}): {} -> {} OK", zname, dom_cf, target));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let dns_info = refresh_dns_caches(&dom_cf);
+                if let Some(s) = dns_info.get("summary").and_then(|v| v.as_str()) {
+                    if !s.is_empty() { parts.push(s.to_string()); }
+                }
+                (parts.join(" | "), dns_info)
+            }).await.unwrap_or_else(|_| (String::new(), serde_json::json!({})));
+            let full_msg = if extra.0.is_empty() { msg } else { format!("{} | {}", msg, extra.0) };
             audit_log("domain_create", &sess.username, &addr.ip().to_string(), &dom);
-            Json(serde_json::json!({"ok": true, "output": full_msg, "dns_refresh": dns_info})).into_response()
+            Json(serde_json::json!({"ok": true, "output": full_msg, "dns_refresh": extra.1})).into_response()
         }
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
     }
@@ -454,12 +495,52 @@ async fn api_cf_get(State(st): State<Arc<AppState>>, headers: HeaderMap, method:
     Json(load_config().cloudflare).into_response()
 }
 
-async fn api_cf_save(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method, Json(body): Json<config::CloudflareConfig>) -> Response {
+async fn api_cf_save(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method, Json(mut body): Json<config::CloudflareConfig>) -> Response {
     if let Err(e) = require_auth(&st, &headers, &method) { return e.into_response(); }
+    let tok = body.api_token.trim().to_string();
+    let mut detected_zones = 0usize;
+    let mut msg = String::from("Konfigurasi Cloudflare disimpan");
+
+    if !tok.is_empty() {
+        let tok_c = tok.clone();
+        let mut acc = body.account_id.trim().to_string();
+        let mut zid = body.zone_id.trim().to_string();
+        let mut tid = body.tunnel_id.trim().to_string();
+        if let Ok((a, z, t, zc, m)) = tokio::task::spawn_blocking(move || {
+            let mut zc = 0usize;
+            if tid.is_empty() {
+                tid = detect_tunnel_id_from_cfg();
+            }
+            if acc.is_empty() {
+                if let Ok(av) = cf_api_call(&tok_c, "GET", "/accounts?per_page=1", None) {
+                    acc = av.get("result").and_then(|r| r.as_array()).and_then(|a| a.first()).and_then(|x| x.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+            }
+            if let Ok(zv) = cf_api_call(&tok_c, "GET", "/zones?per_page=50", None) {
+                if let Some(arr) = zv.get("result").and_then(|r| r.as_array()) {
+                    zc = arr.len();
+                    if zid.is_empty() {
+                        if let Some(first) = arr.first() {
+                            zid = first.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        }
+                    }
+                }
+            }
+            let summary = format!("Token valid! Terdeteksi {} zone (Account/Zone/Tunnel otomatis terisi)", zc);
+            (acc, zid, tid, zc, summary)
+        }).await {
+            body.account_id = a;
+            body.zone_id = z;
+            body.tunnel_id = t;
+            detected_zones = zc;
+            msg = m;
+        }
+    }
+
     let mut cfg = load_config();
-    cfg.cloudflare = body;
+    cfg.cloudflare = body.clone();
     let _ = save_config(&cfg);
-    Json(serde_json::json!({"ok": true})).into_response()
+    Json(serde_json::json!({"ok": true, "config": body, "zones_count": detected_zones, "message": msg})).into_response()
 }
 
 async fn api_cf_records(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -588,6 +669,8 @@ async fn api_cf_settings_set(
 
 #[derive(Deserialize)]
 struct CfAddReq {
+    #[serde(default)]
+    zone_id: String,
     rtype: String,
     name: String,
     content: String,
@@ -596,7 +679,10 @@ struct CfAddReq {
 
 async fn api_cf_add_record(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method, Json(body): Json<CfAddReq>) -> Response {
     if let Err(e) = require_auth(&st, &headers, &method) { return e.into_response(); }
-    let cfg = load_config().cloudflare;
+    let mut cfg = load_config().cloudflare;
+    if !body.zone_id.trim().is_empty() {
+        cfg.zone_id = body.zone_id.trim().to_string();
+    }
     let payload = serde_json::json!({"type": body.rtype, "name": body.name, "content": body.content, "ttl": 1, "proxied": body.proxied}).to_string();
     match tokio::task::spawn_blocking(move || cpanel::cf_request(&cfg, "POST", "/dns_records", Some(&payload))).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(v) => Json(v).into_response(),
@@ -604,9 +690,18 @@ async fn api_cf_add_record(State(st): State<Arc<AppState>>, headers: HeaderMap, 
     }
 }
 
-async fn api_cf_del_record(State(st): State<Arc<AppState>>, headers: HeaderMap, method: Method, AxumPath(id): AxumPath<String>) -> Response {
+async fn api_cf_del_record(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    method: Method,
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     if let Err(e) = require_auth(&st, &headers, &method) { return e.into_response(); }
-    let cfg = load_config().cloudflare;
+    let mut cfg = load_config().cloudflare;
+    if let Some(z) = q.get("zone_id").filter(|s| !s.trim().is_empty()) {
+        cfg.zone_id = z.trim().to_string();
+    }
     match tokio::task::spawn_blocking(move || cpanel::cf_request(&cfg, "DELETE", &format!("/dns_records/{}", id), None)).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),

@@ -926,7 +926,18 @@
       loadEmailDns();
     } catch (e) { toast(e.message); }
   };
-  $("btn-cf-save").onclick = async () => { await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim(), account_id: $("cf-account")?.value.trim() || "", tunnel_id: $("cf-tunnel")?.value.trim() || "" }) }); toast("Cloudflare disimpan"); };
+  $("btn-cf-save").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim(), account_id: $("cf-account")?.value.trim() || "", tunnel_id: $("cf-tunnel")?.value.trim() || "" }) });
+      if (r.config) {
+        if (r.config.zone_id) $("cf-zone").value = r.config.zone_id;
+        if (r.config.account_id && $("cf-account")) $("cf-account").value = r.config.account_id;
+        if (r.config.tunnel_id && $("cf-tunnel")) $("cf-tunnel").value = r.config.tunnel_id;
+      }
+      toast(r.message || "Cloudflare disimpan");
+      if ($("btn-cf-zones")) $("btn-cf-zones").click();
+    } catch (e) { toast(e.message); }
+  };
   if ($("btn-dom-onboard")) $("btn-dom-onboard").onclick = async () => {
     const dom = $("dom-name").value.trim();
     if (!dom) return toast("Masukkan nama domain baru (mis. is-fast.my.id)");
@@ -1008,8 +1019,8 @@
       loadCfSettings(zid);
     } catch (e) { toast(e.message); }
   };
-  $("btn-cf-add").onclick = async () => { try { await api("/api/cpanel/cloudflare/records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rtype: $("cf-type").value, name: $("cf-name").value.trim(), content: $("cf-content").value.trim(), proxied: $("cf-proxied")?.checked ?? true }) }); toast("DNS record ditambahkan"); $("btn-cf-load").click(); } catch (e) { toast(e.message); } };
-  window.__delCf = async (id) => { await api(`/api/cpanel/cloudflare/records/${id}`, { method: "DELETE" }); $("btn-cf-load").click(); };
+  $("btn-cf-add").onclick = async () => { try { await api("/api/cpanel/cloudflare/records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zone_id: $("cf-zone").value.trim(), rtype: $("cf-type").value, name: $("cf-name").value.trim(), content: $("cf-content").value.trim(), proxied: $("cf-proxied")?.checked ?? true }) }); toast("DNS record ditambahkan"); $("btn-cf-load").click(); } catch (e) { toast(e.message); } };
+  window.__delCf = async (id) => { await api(`/api/cpanel/cloudflare/records/${id}?zone_id=${encodeURIComponent($("cf-zone").value.trim())}`, { method: "DELETE" }); $("btn-cf-load").click(); };
   $("btn-sql-tables").onclick = async () => {
     try {
       const r = await api(`/api/cpanel/sqlite/tables?db=${encodeURIComponent($("sql-db-path").value.trim())}`);
