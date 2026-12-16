@@ -26,8 +26,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/cpanel/cloudflare/zones", get(api_cf_zones))
         .route("/api/cpanel/cloudflare/purge", post(api_cf_purge))
         .route("/api/cpanel/cloudflare/settings", get(api_cf_settings_get).post(api_cf_settings_set))
+        .route("/api/cpanel/cloudflare/preset-optimal", post(api_cf_preset_optimal))
+        .route("/api/cpanel/cloudflare/activation-check", post(api_cf_activation_check))
         .route("/api/cpanel/cloudflare/records", get(api_cf_records).post(api_cf_add_record))
-        .route("/api/cpanel/cloudflare/records/:id", delete(api_cf_del_record))
+        .route("/api/cpanel/cloudflare/records/:id", delete(api_cf_del_record).patch(api_cf_patch_record))
         .route("/api/cpanel/nginx", get(api_nginx_list).post(api_nginx_save))
         .route("/api/cpanel/security/ipblock", get(api_ipblock_get).post(api_ipblock_save))
         .route("/api/cpanel/disk-usage", get(api_disk_usage))
@@ -571,6 +573,8 @@ async fn api_cf_zones(State(st): State<Arc<AppState>>, headers: HeaderMap, metho
 struct CfPurgeReq {
     #[serde(default)]
     zone_id: String,
+    #[serde(default)]
+    urls: Vec<String>,
 }
 
 async fn api_cf_purge(
@@ -587,11 +591,19 @@ async fn api_cf_purge(
     if tok.is_empty() || zid.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "API Token / Zone ID Cloudflare kosong"}))).into_response();
     }
+    let clean_urls: Vec<String> = body.urls.into_iter().map(|u| u.trim().to_string()).filter(|u| u.starts_with("http://") || u.starts_with("https://")).take(30).collect();
+    let is_url_purge = !clean_urls.is_empty();
+    let payload = if is_url_purge {
+        serde_json::json!({"files": clean_urls}).to_string()
+    } else {
+        "{\"purge_everything\":true}".to_string()
+    };
     let zid_log = zid.clone();
-    match tokio::task::spawn_blocking(move || cf_api_call(&tok, "POST", &format!("/zones/{}/purge_cache", zid), Some("{\"purge_everything\":true}"))).await.unwrap_or_else(|e| Err(e.to_string())) {
+    match tokio::task::spawn_blocking(move || cf_api_call(&tok, "POST", &format!("/zones/{}/purge_cache", zid), Some(&payload))).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(v) if v.get("success").and_then(|x| x.as_bool()) == Some(true) => {
             audit_log("cf_purge_cache", &sess.username, &addr.ip().to_string(), &zid_log);
-            Json(serde_json::json!({"ok": true, "message": "Cache Cloudflare berhasil dibersihkan (Purge Everything)!"})).into_response()
+            let msg = if is_url_purge { "Cache URL tertentu berhasil dibersihkan!" } else { "Cache Cloudflare berhasil dibersihkan (Purge Everything)!" };
+            Json(serde_json::json!({"ok": true, "message": msg})).into_response()
         }
         Ok(v) => {
             let msg = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|s| s.as_str()).unwrap_or("Gagal purge cache (pastikan token punya izin Cache Purge)");
@@ -600,6 +612,26 @@ async fn api_cf_purge(
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
     }
 }
+
+const CF_SUPPORTED_SETTINGS: [&str; 17] = [
+    "ssl",
+    "always_use_https",
+    "automatic_https_rewrites",
+    "min_tls_version",
+    "tls_1_3",
+    "http3",
+    "0rtt",
+    "brotli",
+    "early_hints",
+    "always_online",
+    "websockets",
+    "development_mode",
+    "cache_level",
+    "browser_cache_ttl",
+    "security_level",
+    "browser_check",
+    "email_obfuscation",
+];
 
 async fn api_cf_settings_get(
     State(st): State<Arc<AppState>>,
@@ -615,11 +647,16 @@ async fn api_cf_settings_get(
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "API Token / Zone ID kosong"}))).into_response();
     }
     let res = tokio::task::spawn_blocking(move || {
+        // Single fast API call fetches ALL zone settings at once!
         let mut map = serde_json::Map::new();
-        for key in ["always_use_https", "automatic_https_rewrites", "development_mode", "security_level", "ssl"] {
-            if let Ok(v) = cf_api_call(&tok, "GET", &format!("/zones/{}/settings/{}", zid.trim(), key), None) {
-                if let Some(val) = v.get("result").and_then(|r| r.get("value")) {
-                    map.insert(key.to_string(), val.clone());
+        if let Ok(v) = cf_api_call(&tok, "GET", &format!("/zones/{}/settings", zid.trim()), None) {
+            if let Some(arr) = v.get("result").and_then(|r| r.as_array()) {
+                for item in arr {
+                    if let (Some(id), Some(val)) = (item.get("id").and_then(|x| x.as_str()), item.get("value")) {
+                        if CF_SUPPORTED_SETTINGS.contains(&id) || id == "hotlink_protection" || id == "opportunistic_encryption" {
+                            map.insert(id.to_string(), val.clone());
+                        }
+                    }
                 }
             }
         }
@@ -633,7 +670,7 @@ struct CfSettingSetReq {
     #[serde(default)]
     zone_id: String,
     setting: String,
-    value: String,
+    value: serde_json::Value,
 }
 
 async fn api_cf_settings_set(
@@ -644,16 +681,15 @@ async fn api_cf_settings_set(
     Json(body): Json<CfSettingSetReq>,
 ) -> Response {
     let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
-    let allowed = ["always_use_https", "automatic_https_rewrites", "development_mode", "security_level", "ssl"];
-    if !allowed.contains(&body.setting.as_str()) {
+    let extra = ["hotlink_protection", "opportunistic_encryption"];
+    if !CF_SUPPORTED_SETTINGS.contains(&body.setting.as_str()) && !extra.contains(&body.setting.as_str()) {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Setting Cloudflare tidak didukung"}))).into_response();
     }
     let cfg = load_config().cloudflare;
     let tok = cfg.api_token.trim().to_string();
     let zid = if !body.zone_id.trim().is_empty() { body.zone_id.trim().to_string() } else { cfg.zone_id.trim().to_string() };
     let set_name = body.setting.clone();
-    let val_str = body.value.clone();
-    let payload = serde_json::json!({"value": val_str}).to_string();
+    let payload = serde_json::json!({"value": body.value}).to_string();
     match tokio::task::spawn_blocking(move || cf_api_call(&tok, "PATCH", &format!("/zones/{}/settings/{}", zid, set_name), Some(&payload))).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(v) if v.get("success").and_then(|x| x.as_bool()) == Some(true) => {
             audit_log("cf_setting_set", &sess.username, &addr.ip().to_string(), &format!("{}={}", body.setting, body.value));
@@ -663,6 +699,105 @@ async fn api_cf_settings_set(
             let msg = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|s| s.as_str()).unwrap_or("Gagal update setting (pastikan token punya izin Zone Settings:Edit)");
             (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": msg}))).into_response()
         }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
+    }
+}
+
+async fn api_cf_preset_optimal(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Json(body): Json<CfPurgeReq>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    let cfg = load_config().cloudflare;
+    let tok = cfg.api_token.trim().to_string();
+    let zid = if !body.zone_id.trim().is_empty() { body.zone_id.trim().to_string() } else { cfg.zone_id.trim().to_string() };
+    if tok.is_empty() || zid.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "API Token / Zone ID kosong"}))).into_response();
+    }
+    let payload = serde_json::json!({
+        "items": [
+            {"id": "ssl", "value": "full"},
+            {"id": "always_use_https", "value": "on"},
+            {"id": "automatic_https_rewrites", "value": "on"},
+            {"id": "min_tls_version", "value": "1.2"},
+            {"id": "tls_1_3", "value": "on"},
+            {"id": "http3", "value": "on"},
+            {"id": "0rtt", "value": "on"},
+            {"id": "brotli", "value": "on"},
+            {"id": "early_hints", "value": "on"},
+            {"id": "always_online", "value": "on"},
+            {"id": "websockets", "value": "on"},
+            {"id": "browser_check", "value": "on"},
+            {"id": "email_obfuscation", "value": "on"}
+        ]
+    }).to_string();
+    let zid_log = zid.clone();
+    match tokio::task::spawn_blocking(move || cf_api_call(&tok, "PATCH", &format!("/zones/{}/settings", zid), Some(&payload))).await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(v) if v.get("success").and_then(|x| x.as_bool()) == Some(true) => {
+            audit_log("cf_preset_optimal", &sess.username, &addr.ip().to_string(), &zid_log);
+            Json(serde_json::json!({"ok": true, "message": "13 optimasi gratis Cloudflare (HTTPS, TLS 1.3, HTTP/3, Brotli, 0-RTT, Early Hints, Always Online, Scrape Shield) aktif!"})).into_response()
+        }
+        Ok(v) => {
+            let msg = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|s| s.as_str()).unwrap_or("Gagal menerapkan preset");
+            (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": msg}))).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
+    }
+}
+
+async fn api_cf_activation_check(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Json(body): Json<CfPurgeReq>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    let cfg = load_config().cloudflare;
+    let tok = cfg.api_token.trim().to_string();
+    let zid = if !body.zone_id.trim().is_empty() { body.zone_id.trim().to_string() } else { cfg.zone_id.trim().to_string() };
+    if tok.is_empty() || zid.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "API Token / Zone ID kosong"}))).into_response();
+    }
+    let zid_log = zid.clone();
+    match tokio::task::spawn_blocking(move || cf_api_call(&tok, "PUT", &format!("/zones/{}/activation_check", zid), Some("{}"))).await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(v) if v.get("success").and_then(|x| x.as_bool()) == Some(true) => {
+            audit_log("cf_activation_check", &sess.username, &addr.ip().to_string(), &zid_log);
+            Json(serde_json::json!({"ok": true, "message": "Cloudflare sedang mengecek Nameserver domain sekarang!"})).into_response()
+        }
+        Ok(v) => {
+            let msg = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|s| s.as_str()).unwrap_or("Zone sudah aktif atau sedang dicek");
+            (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": msg}))).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CfPatchRecReq {
+    #[serde(default)]
+    zone_id: String,
+    proxied: bool,
+}
+
+async fn api_cf_patch_record(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    method: Method,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<CfPatchRecReq>,
+) -> Response {
+    if let Err(e) = require_auth(&st, &headers, &method) { return e.into_response(); }
+    let mut cfg = load_config().cloudflare;
+    if !body.zone_id.trim().is_empty() {
+        cfg.zone_id = body.zone_id.trim().to_string();
+    }
+    let payload = serde_json::json!({"proxied": body.proxied}).to_string();
+    match tokio::task::spawn_blocking(move || cpanel::cf_request(&cfg, "PATCH", &format!("/dns_records/{}", id), Some(&payload))).await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
     }
 }

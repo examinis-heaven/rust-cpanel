@@ -625,29 +625,108 @@
             </div>
           </div>
           <div class="card">
-            <h3>Cloudflare Control Center (All-in-One — Cukup 1 API Token)</h3>
-            <p class="muted small-text" style="margin-top:0">Cukup tempel <b>1 API Token Cloudflare</b> (izin <i>All zones</i>: <code>Account Settings:Read</code>, <code>Zone:Edit</code>, <code>DNS:Edit</code>, <code>Zone Settings:Edit</code>, <code>Cache Purge:Purge</code>) lalu klik <b>Simpan</b>. Account ID, Zone ID &amp; Tunnel ID terdeteksi otomatis untuk semua domain &amp; subdomain.</p>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <h3 style="margin:0;border:none;padding:0">Cloudflare Control Center (All-in-One — 1 API Token)</h3>
+              <div class="panel-actions" style="margin:0">
+                <button id="btn-cf-preset" class="btn primary small">⚡ Preset Optimal (13 Fitur Gratis)</button>
+                <button id="btn-cf-actcheck" class="btn small">🔄 Cek Nameserver</button>
+              </div>
+            </div>
+            <p class="muted small-text" style="margin-top:0">Cukup tempel <b>1 API Token Cloudflare</b> (izin <i>All zones</i>: <code>Account Settings:Read</code>, <code>Zone:Edit</code>, <code>DNS:Edit</code>, <code>Zone Settings:Edit</code>, <code>Cache Purge:Purge</code>) lalu klik <b>Simpan</b>. Account ID, Zone ID &amp; Tunnel ID terdeteksi otomatis.</p>
             <div class="toolbar-row">
-              <input type="password" id="cf-token" placeholder="Cloudflare API Token (Zone:Edit + DNS:Edit + Cache Purge + Zone Settings)" />
+              <input type="password" id="cf-token" placeholder="Cloudflare API Token" />
               <input type="text" id="cf-zone" placeholder="Active Zone ID" />
-              <input type="text" id="cf-account" placeholder="Account ID (opsional)" />
-              <input type="text" id="cf-tunnel" placeholder="Tunnel ID (auto-detect)" />
+              <input type="text" id="cf-account" placeholder="Account ID (auto)" />
+              <input type="text" id="cf-tunnel" placeholder="Tunnel ID (auto)" />
               <button id="btn-cf-save" class="btn">Simpan</button>
               <button id="btn-cf-zones" class="btn primary">Muat Semua Zone</button>
-              <button id="btn-cf-load" class="btn blue">Muat DNS</button>
+              <button id="btn-cf-load" class="btn blue">Muat DNS &amp; Settings</button>
             </div>
             <div id="cf-zones-bar" class="panel-actions" style="margin:8px 0"></div>
-            <div class="panel-actions" style="margin:8px 0;padding:10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
-              <button id="btn-cf-purge" class="btn danger small">🧹 Purge Everything Cache</button>
-              <button id="btn-cf-dev-on" class="btn small">🚧 Dev Mode: ON</button>
-              <button id="btn-cf-dev-off" class="btn small">🚧 Dev Mode: OFF</button>
-              <button id="btn-cf-https-on" class="btn blue small">🔒 Always HTTPS: ON</button>
-              <button id="btn-cf-uam-on" class="btn danger small">🛡️ Under Attack: ON</button>
-              <button id="btn-cf-uam-off" class="btn small">🛡️ Under Attack: OFF</button>
-              <span id="cf-settings-status" class="muted small-text"></span>
+
+            <div class="grid cards-3" style="margin:12px 0">
+              <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+                <b style="display:block;margin-bottom:8px">🔒 SSL/TLS &amp; Speed</b>
+                <div class="form-stack" style="gap:6px">
+                  <label class="small-text">SSL Mode
+                    <select id="cf-set-ssl" class="cf-sel" data-key="ssl">
+                      <option value="flexible">Flexible</option>
+                      <option value="full">Full</option>
+                      <option value="strict">Full (Strict)</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
+                  <label class="small-text">Min TLS Version
+                    <select id="cf-set-min_tls_version" class="cf-sel" data-key="min_tls_version">
+                      <option value="1.2">TLS 1.2 (Rekomendasi)</option>
+                      <option value="1.3">TLS 1.3 Only</option>
+                      <option value="1.1">TLS 1.1</option>
+                    </select>
+                  </label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="always_use_https" /> Always Use HTTPS</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="automatic_https_rewrites" /> Auto HTTPS Rewrites</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="tls_1_3" /> TLS 1.3</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="http3" /> HTTP/3 (QUIC)</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="0rtt" /> 0-RTT Resumption</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="brotli" /> Brotli Compression</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="early_hints" /> Early Hints (103)</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="websockets" /> WebSockets</label>
+                </div>
+              </div>
+
+              <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+                <b style="display:block;margin-bottom:8px">⚡ Caching &amp; Purge</b>
+                <div class="form-stack" style="gap:6px">
+                  <label class="small-text">Caching Level
+                    <select id="cf-set-cache_level" class="cf-sel" data-key="cache_level">
+                      <option value="aggressive">Standard (Aggressive)</option>
+                      <option value="basic">No Query String (Basic)</option>
+                      <option value="simplified">Ignore Query String</option>
+                    </select>
+                  </label>
+                  <label class="small-text">Browser Cache TTL
+                    <select id="cf-set-browser_cache_ttl" class="cf-sel" data-key="browser_cache_ttl" data-num="1">
+                      <option value="0">Respect Existing Headers</option>
+                      <option value="1800">30 Menit</option>
+                      <option value="3600">1 Jam</option>
+                      <option value="14400">4 Jam</option>
+                      <option value="86400">1 Hari</option>
+                      <option value="2678400">1 Bulan</option>
+                    </select>
+                  </label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="always_online" /> Always Online™ (Tahan Server Off)</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="development_mode" /> Development Mode (Bypass 3 Jam)</label>
+                  <button id="btn-cf-purge" class="btn danger small" style="margin-top:4px">🧹 Purge Everything Cache</button>
+                  <div class="toolbar-row" style="margin:4px 0 0">
+                    <input type="text" id="cf-purge-url" placeholder="https://domain/page (Purge 1 URL)" />
+                    <button id="btn-cf-purge-url" class="btn blue small">Purge URL</button>
+                  </div>
+                </div>
+              </div>
+
+              <div style="padding:12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+                <b style="display:block;margin-bottom:8px">🛡️ Security &amp; Scrape Shield</b>
+                <div class="form-stack" style="gap:6px">
+                  <label class="small-text">Security Level
+                    <select id="cf-set-security_level" class="cf-sel" data-key="security_level">
+                      <option value="essentially_off">Essentially Off</option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium (Normal)</option>
+                      <option value="high">High</option>
+                      <option value="under_attack">🛡️ I'm Under Attack!</option>
+                    </select>
+                  </label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="browser_check" /> Browser Integrity Check</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="email_obfuscation" /> Email Address Obfuscation</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="hotlink_protection" /> Hotlink Protection (Anti-Curi Gambar)</label>
+                  <label class="checkbox-inline small-text"><input type="checkbox" class="cf-chk" data-key="opportunistic_encryption" /> Opportunistic Encryption</label>
+                  <div id="cf-settings-status" class="muted small-text" style="margin-top:6px"></div>
+                </div>
+              </div>
             </div>
+
             <div class="toolbar-row">
-              <select id="cf-type"><option>CNAME</option><option>A</option><option>TXT</option><option>MX</option></select>
+              <select id="cf-type"><option>CNAME</option><option>A</option><option>AAAA</option><option>TXT</option><option>MX</option></select>
               <input type="text" id="cf-name" placeholder="sub.domain.my.id" />
               <input type="text" id="cf-content" placeholder="Target / IP" />
               <label class="checkbox-inline"><input type="checkbox" id="cf-proxied" checked /> Proxied</label>
@@ -1400,6 +1479,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261216c"></script>
+  <script src="/static/js/app.js?v=20261216d"></script>
 </body>
 </html>
