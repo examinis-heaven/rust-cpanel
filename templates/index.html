@@ -625,18 +625,29 @@
             </div>
           </div>
           <div class="card">
-            <h3>Cloudflare DNS Manager</h3>
+            <h3>Cloudflare Control Center (All-in-One — Tanpa Buka Dashboard Cloudflare)</h3>
             <div class="toolbar-row">
-              <input type="password" id="cf-token" placeholder="Cloudflare API Token (Zone:Edit + DNS:Edit)" />
-              <input type="text" id="cf-zone" placeholder="Default Zone ID" />
+              <input type="password" id="cf-token" placeholder="Cloudflare API Token (Zone:Edit + DNS:Edit + Cache Purge + Zone Settings)" />
+              <input type="text" id="cf-zone" placeholder="Active Zone ID" />
               <input type="text" id="cf-account" placeholder="Account ID (opsional)" />
               <input type="text" id="cf-tunnel" placeholder="Tunnel ID (auto-detect)" />
               <button id="btn-cf-save" class="btn">Simpan</button>
+              <button id="btn-cf-zones" class="btn primary">Muat Semua Zone</button>
               <button id="btn-cf-load" class="btn blue">Muat DNS</button>
             </div>
+            <div id="cf-zones-bar" class="panel-actions" style="margin:8px 0"></div>
+            <div class="panel-actions" style="margin:8px 0;padding:10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+              <button id="btn-cf-purge" class="btn danger small">🧹 Purge Everything Cache</button>
+              <button id="btn-cf-dev-on" class="btn small">🚧 Dev Mode: ON</button>
+              <button id="btn-cf-dev-off" class="btn small">🚧 Dev Mode: OFF</button>
+              <button id="btn-cf-https-on" class="btn blue small">🔒 Always HTTPS: ON</button>
+              <button id="btn-cf-uam-on" class="btn danger small">🛡️ Under Attack: ON</button>
+              <button id="btn-cf-uam-off" class="btn small">🛡️ Under Attack: OFF</button>
+              <span id="cf-settings-status" class="muted small-text"></span>
+            </div>
             <div class="toolbar-row">
-              <select id="cf-type"><option>CNAME</option><option>A</option><option>TXT</option></select>
-              <input type="text" id="cf-name" placeholder="sub.danuseptiadi.my.id" />
+              <select id="cf-type"><option>CNAME</option><option>A</option><option>TXT</option><option>MX</option></select>
+              <input type="text" id="cf-name" placeholder="sub.domain.my.id" />
               <input type="text" id="cf-content" placeholder="Target / IP" />
               <label class="checkbox-inline"><input type="checkbox" id="cf-proxied" checked /> Proxied</label>
               <button id="btn-cf-add" class="btn primary">+ DNS</button>
@@ -1388,6 +1399,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261216a"></script>
+  <script src="/static/js/app.js?v=20261216b"></script>
 </body>
 </html>

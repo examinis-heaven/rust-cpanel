@@ -956,11 +956,56 @@
       toast(e.message);
     }
   };
+  async function loadCfSettings(zid) {
+    try {
+      const r = await api(`/api/cpanel/cloudflare/settings?zone_id=${encodeURIComponent(zid || $("cf-zone").value.trim())}`);
+      if ($("cf-settings-status")) {
+        $("cf-settings-status").textContent = `HTTPS: ${r.always_use_https || "?"} | DevMode: ${r.development_mode || "?"} | Sec: ${r.security_level || "?"} | SSL: ${r.ssl || "?"}`;
+      }
+    } catch (_) {}
+  }
+  async function setCfSetting(setting, value) {
+    try {
+      await api("/api/cpanel/cloudflare/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zone_id: $("cf-zone").value.trim(), setting, value }) });
+      toast(`Cloudflare ${setting} = ${value}`);
+      loadCfSettings();
+    } catch (e) { toast(e.message); }
+  }
+  if ($("btn-cf-zones")) $("btn-cf-zones").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/cloudflare/zones");
+      const zones = r.result || [];
+      $("cf-zones-bar").innerHTML = zones.length
+        ? zones.map((z) => `<button class="btn small ${z.id === $("cf-zone").value.trim() ? "primary" : ""}" onclick="window.__pickCfZone('${z.id}','${z.name}')">🌐 ${z.name} <span class="muted">(${z.status})</span></button>`).join("")
+        : "<span class='muted small-text'>Tidak ada zone ditemukan</span>";
+      toast(`${zones.length} zone Cloudflare dimuat`);
+    } catch (e) { toast(e.message); }
+  };
+  window.__pickCfZone = (zid, name) => {
+    $("cf-zone").value = zid;
+    toast(`Zone aktif: ${name}`);
+    $("btn-cf-load").click();
+    loadCfSettings(zid);
+  };
+  if ($("btn-cf-purge")) $("btn-cf-purge").onclick = async () => {
+    try {
+      const r = await api("/api/cpanel/cloudflare/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zone_id: $("cf-zone").value.trim() }) });
+      toast(r.message || "Cache dibersihkan!");
+    } catch (e) { toast(e.message); }
+  };
+  if ($("btn-cf-dev-on")) $("btn-cf-dev-on").onclick = () => setCfSetting("development_mode", "on");
+  if ($("btn-cf-dev-off")) $("btn-cf-dev-off").onclick = () => setCfSetting("development_mode", "off");
+  if ($("btn-cf-https-on")) $("btn-cf-https-on").onclick = () => setCfSetting("always_use_https", "on");
+  if ($("btn-cf-uam-on")) $("btn-cf-uam-on").onclick = () => setCfSetting("security_level", "under_attack");
+  if ($("btn-cf-uam-off")) $("btn-cf-uam-off").onclick = () => setCfSetting("security_level", "medium");
+
   $("btn-cf-load").onclick = async () => {
     try {
-      const r = await api("/api/cpanel/cloudflare/records");
+      const zid = $("cf-zone").value.trim();
+      const r = await api(`/api/cpanel/cloudflare/records?zone_id=${encodeURIComponent(zid)}`);
       const list = r.result || [];
       $("cf-records-wrap").innerHTML = `<table class="data-table"><thead><tr><th>Type</th><th>Name</th><th>Content</th><th>Aksi</th></tr></thead><tbody>${list.map((x) => `<tr><td>${x.type}</td><td>${x.name}</td><td>${x.content}</td><td><button class="btn danger small" onclick="window.__delCf('${x.id}')">✕</button></td></tr>`).join("")}</tbody></table>`;
+      loadCfSettings(zid);
     } catch (e) { toast(e.message); }
   };
   $("btn-cf-add").onclick = async () => { try { await api("/api/cpanel/cloudflare/records", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rtype: $("cf-type").value, name: $("cf-name").value.trim(), content: $("cf-content").value.trim(), proxied: $("cf-proxied")?.checked ?? true }) }); toast("DNS record ditambahkan"); $("btn-cf-load").click(); } catch (e) { toast(e.message); } };
