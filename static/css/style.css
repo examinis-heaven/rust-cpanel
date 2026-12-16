@@ -548,3 +548,267 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace
   .spec-grid { grid-template-columns: repeat(2, 1fr); gap: 8px 24px; }
   .xterm-box { height: 64vh; }
 }
+
+/* =========================================================================
+   THIN GLASSMORPHISM & INTERACTIVE MICRO-ANIMATIONS (v20261216e)
+   ========================================================================= */
+:root {
+  --glass-bg: rgba(20, 27, 45, 0.56);
+  --glass-elev: rgba(16, 22, 38, 0.68);
+  --glass-side: rgba(14, 20, 38, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.085);
+  --glass-border-hover: rgba(255, 255, 255, 0.16);
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --radius: 10px;
+}
+
+[data-theme="light"] {
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-elev: rgba(255, 255, 255, 0.82);
+  --glass-side: rgba(22, 31, 52, 0.88);
+  --glass-border: rgba(15, 23, 42, 0.09);
+  --glass-border-hover: rgba(15, 23, 42, 0.18);
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+/* Subtle ambient gradient mesh behind thin glass */
+body {
+  background:
+    radial-gradient(900px circle at 12% -8%, rgba(255, 108, 44, 0.12), transparent 55%),
+    radial-gradient(850px circle at 88% 12%, rgba(14, 165, 233, 0.12), transparent 55%),
+    radial-gradient(700px circle at 50% 105%, rgba(99, 102, 241, 0.09), transparent 60%),
+    #0b101d;
+  background-attachment: fixed;
+}
+[data-theme="light"] body {
+  background:
+    radial-gradient(900px circle at 10% -5%, rgba(255, 108, 44, 0.10), transparent 55%),
+    radial-gradient(850px circle at 90% 10%, rgba(14, 165, 233, 0.12), transparent 55%),
+    #eef2f8;
+  background-attachment: fixed;
+}
+
+@keyframes tabReveal {
+  from { opacity: 0; transform: translateY(10px) scale(0.995); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes modalPop {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes toastSlide {
+  from { opacity: 0; transform: translateX(22px) scale(0.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+  50% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+}
+
+/* Smooth tab entrance */
+.tab-panel.active {
+  animation: tabReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Thin Glass Surfaces */
+.card,
+.tool-group,
+.login-card,
+.modal-box,
+.toast {
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shine), 0 8px 28px rgba(0, 0, 0, 0.24);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card:hover,
+.tool-group:hover {
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--glass-shine), 0 12px 34px rgba(0, 0, 0, 0.30);
+}
+
+.topbar {
+  background: var(--glass-elev);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.16);
+}
+.sidebar,
+.bottom-nav,
+.fm-sidebar {
+  background: var(--glass-side);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border-color: var(--glass-border);
+}
+.more-sheet {
+  background: var(--glass-elev);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border-top: 1px solid var(--glass-border);
+  animation: modalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.login-card,
+.modal-box {
+  animation: modalPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.toast {
+  animation: toastSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  border-color: rgba(255, 108, 44, 0.45);
+}
+
+/* Interactive Tool Cards & Tiles */
+.tool-group-hdr {
+  transition: background 0.2s ease;
+}
+.tool-group-chev {
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tool-card {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.18s ease;
+}
+.tool-card svg {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+}
+.tool-card:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 108, 44, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.tool-card:hover svg {
+  transform: scale(1.12);
+  color: var(--primary);
+}
+.tool-card:active {
+  transform: translateY(0) scale(0.98);
+}
+
+/* Interactive Buttons */
+.btn,
+.icon-circle-btn,
+.user-pill-btn,
+.side-collapse-btn,
+.term-tab {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, filter 0.18s ease;
+}
+.btn {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+[data-theme="light"] .btn {
+  background: rgba(255, 255, 255, 0.7);
+}
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--glass-border-hover);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.22);
+}
+.btn:active:not(:disabled),
+.icon-circle-btn:active,
+.user-pill-btn:active {
+  transform: translateY(0) scale(0.97);
+}
+.btn.primary {
+  background: linear-gradient(135deg, #ff7a3d 0%, #ff5a1f 100%);
+  border-color: rgba(255, 140, 82, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 14px rgba(255, 108, 44, 0.28);
+}
+.btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ff884f 0%, #ff652c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 20px rgba(255, 108, 44, 0.42);
+}
+.btn.blue {
+  background: linear-gradient(135deg, #1bb6f5 0%, #0284c7 100%);
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 14px rgba(14, 165, 233, 0.26);
+}
+.btn.blue:hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 20px rgba(14, 165, 233, 0.4);
+}
+.btn.danger {
+  background: linear-gradient(135deg, #fb5574 0%, #e11d48 100%);
+  border-color: rgba(251, 113, 133, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 14px rgba(244, 63, 94, 0.25);
+}
+
+/* Inputs, Selects & Checkboxes */
+input, select, textarea {
+  background: rgba(10, 15, 28, 0.55);
+  border-color: var(--glass-border);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea {
+  background: rgba(255, 255, 255, 0.85);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: rgba(14, 165, 233, 0.75);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+  background: rgba(10, 15, 28, 0.75);
+}
+input[type="checkbox"] {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+/* Sidebar Navigation & Brand Polish */
+.cp-badge {
+  background: linear-gradient(135deg, #ff7e42 0%, #f0521a 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 4px 14px rgba(255, 108, 44, 0.35);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cp-badge:hover { transform: scale(1.06) rotate(-2deg); }
+.dot.online { animation: pulseDot 2.2s infinite; }
+
+.side-nav .nav-btn {
+  transition: background 0.18s ease, color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease;
+  border: 1px solid transparent;
+}
+.sidebar:not(.collapsed) .side-nav .nav-btn:hover {
+  transform: translateX(3px);
+  background: rgba(255, 255, 255, 0.065);
+}
+.side-nav .nav-btn.active {
+  background: linear-gradient(90deg, rgba(255, 108, 44, 0.20) 0%, rgba(255, 108, 44, 0.06) 100%);
+  border-color: rgba(255, 108, 44, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Tables, Progress Bars & Service Items */
+.data-table tbody tr {
+  transition: background 0.15s ease;
+}
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.service-item, .core-pill, .audit-row {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+.service-item:hover, .core-pill:hover {
+  border-color: var(--glass-border-hover);
+  background: rgba(255, 255, 255, 0.055);
+}
+.prog-track {
+  background: rgba(255, 255, 255, 0.07);
+}
+.prog-fill {
+  background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 100%);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.prog-fill.warn { background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%); }
+.prog-fill.crit { background: linear-gradient(90deg, #f43f5e 0%, #fb7185 100%); }
+.badge {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--glass-border);
+}
+
