@@ -42,6 +42,10 @@ pub struct SmtpConfig {
 pub struct CloudflareConfig {
     pub api_token: String,
     pub zone_id: String,
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub tunnel_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

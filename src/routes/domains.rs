@@ -19,6 +19,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/cpanel/domains", get(api_domains_list).post(api_domains_create).delete(api_domains_delete))
         .route("/api/cpanel/domains/dns-refresh", post(api_domains_dns_refresh))
+        .route("/api/cpanel/domains/onboard", post(api_domains_onboard))
         .route("/api/cpanel/ssl/selfsigned", post(api_ssl_selfsigned))
         .route("/api/cpanel/ssl/certbot", post(api_ssl_certbot))
         .route("/api/cpanel/cloudflare/config", get(api_cf_get).post(api_cf_save))
@@ -176,6 +177,229 @@ async fn api_domains_dns_refresh(
         .unwrap_or_else(|e| serde_json::json!({"ok": false, "summary": e.to_string()}));
     audit_log("dns_cache_refresh", &sess.username, &addr.ip().to_string(), &body.domain);
     Json(res).into_response()
+}
+
+#[derive(Deserialize)]
+struct DomainOnboardReq {
+    domain: String,
+    #[serde(default = "default_static_mode")]
+    mode: String,
+    #[serde(default)]
+    proxy_port: u16,
+    #[serde(default = "default_listen_8081")]
+    listen_port: u16,
+    #[serde(default)]
+    account_id: String,
+    #[serde(default)]
+    tunnel_id: String,
+}
+fn default_static_mode() -> String { "static".into() }
+fn default_listen_8081() -> u16 { 8081 }
+
+fn cf_api_call(token: &str, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, String> {
+    let url = format!("https://api.cloudflare.com/client/v4{}", path);
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args([
+        "-sS", "--max-time", "15", "-X", method,
+        "-H", &format!("Authorization: Bearer {}", token),
+        "-H", "Content-Type: application/json",
+    ]);
+    if let Some(b) = body {
+        cmd.args(["-d", b]);
+    }
+    cmd.arg(&url);
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    let txt = String::from_utf8_lossy(&out.stdout).into_owned();
+    let v: serde_json::Value = serde_json::from_str(&txt).map_err(|_| format!("Cloudflare non-JSON: {}", txt))?;
+    Ok(v)
+}
+
+fn detect_tunnel_id_from_cfg() -> String {
+    let paths = [
+        "/data/data/com.termux/files/home/.cloudflared/config.yml",
+        "/root/.cloudflared/config.yml",
+    ];
+    for p in paths {
+        if let Ok(raw) = std::fs::read_to_string(p) {
+            for line in raw.lines() {
+                if let Some(rest) = line.trim().strip_prefix("tunnel:") {
+                    let id = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                    if !id.is_empty() {
+                        return id;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn ensure_cloudflared_ingress(domain: &str, listen_port: u16) -> Result<String, String> {
+    let cfg_path = "/data/data/com.termux/files/home/.cloudflared/config.yml";
+    let Ok(raw) = std::fs::read_to_string(cfg_path) else {
+        return Ok("config.yml cloudflared tidak ditemukan (dilewati)".into());
+    };
+    let needle = format!("hostname: {}", domain);
+    if raw.contains(&needle) {
+        return Ok(format!("Ingress {} sudah ada di config.yml", domain));
+    }
+    let block = format!(
+        "  - hostname: {}\n    service: http://127.0.0.1:{}\n  - hostname: \"*.{}\"\n    service: http://127.0.0.1:{}\n",
+        domain, listen_port, domain, listen_port
+    );
+    let updated = if let Some(pos) = raw.find("  - service: http_status:404") {
+        let mut s = String::with_capacity(raw.len() + block.len());
+        s.push_str(&raw[..pos]);
+        s.push_str(&block);
+        s.push_str(&raw[pos..]);
+        s
+    } else {
+        format!("{}\n{}", raw.trim_end(), block)
+    };
+    std::fs::write(cfg_path, updated).map_err(|e| e.to_string())?;
+    Ok(format!("Ingress {} & *.{} ditambahkan ke config.yml", domain, domain))
+}
+
+async fn api_domains_onboard(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Json(body): Json<DomainOnboardReq>,
+) -> Response {
+    let sess = match require_auth(&st, &headers, &method) { Ok(s) => s, Err(e) => return e.into_response() };
+    let dom = clean_domain_name(&body.domain);
+    if dom.is_empty() || !dom.contains('.') {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Nama domain tidak valid (mis. is-fast.my.id)"}))).into_response();
+    }
+
+    let cfg = load_config().cloudflare;
+    if cfg.api_token.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": "Cloudflare API Token belum diatur di menu Cloudflare DNS"}))).into_response();
+    }
+
+    let token = cfg.api_token.trim().to_string();
+    let acc_in = if !body.account_id.trim().is_empty() { body.account_id.trim().to_string() } else { cfg.account_id.trim().to_string() };
+    let tun_in = if !body.tunnel_id.trim().is_empty() { body.tunnel_id.trim().to_string() } else { cfg.tunnel_id.trim().to_string() };
+    let dom_c = dom.clone();
+    let mode_c = body.mode.clone();
+    let proxy_port = body.proxy_port;
+    let listen_port = if body.listen_port == 0 { 8081 } else { body.listen_port };
+
+    let res = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let mut steps: Vec<String> = Vec::new();
+        let mut zone_id = String::new();
+        let mut name_servers: Vec<String> = Vec::new();
+        let mut zone_status = String::from("pending");
+
+        // 1. Check if zone already exists in Cloudflare
+        let existing = cf_api_call(&token, "GET", &format!("/zones?name={}", dom_c), None)?;
+        if let Some(arr) = existing.get("result").and_then(|r| r.as_array()) {
+            if let Some(z) = arr.first() {
+                zone_id = z.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                zone_status = z.get("status").and_then(|x| x.as_str()).unwrap_or("pending").to_string();
+                if let Some(ns) = z.get("name_servers").and_then(|x| x.as_array()) {
+                    name_servers = ns.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                }
+                steps.push(format!("Cloudflare Zone ditemukan (ID: {}, status: {})", zone_id, zone_status));
+            }
+        }
+
+        // 2. If zone doesn't exist, create it via Cloudflare API
+        if zone_id.is_empty() {
+            let mut acc_id = acc_in;
+            if acc_id.is_empty() {
+                if let Ok(av) = cf_api_call(&token, "GET", "/accounts?per_page=1", None) {
+                    acc_id = av.get("result").and_then(|r| r.as_array()).and_then(|a| a.first()).and_then(|x| x.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+            }
+            let payload = if acc_id.is_empty() {
+                serde_json::json!({"name": dom_c, "type": "full"}).to_string()
+            } else {
+                serde_json::json!({"name": dom_c, "account": {"id": acc_id}, "type": "full"}).to_string()
+            };
+            let created = cf_api_call(&token, "POST", "/zones", Some(&payload))?;
+            if created.get("success").and_then(|x| x.as_bool()) != Some(true) {
+                let err_msg = created.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|m| m.as_str()).unwrap_or("Gagal membuat Zone di Cloudflare");
+                return Err(format!("Cloudflare Zone Create gagal: {}. Pastikan API Token punya izin Zone:Edit (All zones).", err_msg));
+            }
+            if let Some(z) = created.get("result") {
+                zone_id = z.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                zone_status = z.get("status").and_then(|x| x.as_str()).unwrap_or("pending").to_string();
+                if let Some(ns) = z.get("name_servers").and_then(|x| x.as_array()) {
+                    name_servers = ns.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                }
+                steps.push(format!("Cloudflare Zone BARU dibuat (ID: {})", zone_id));
+            }
+        }
+
+        // 3. Add Proxied CNAME @ and * pointing to Cloudflare Tunnel
+        let tunnel_id = if tun_in.is_empty() { detect_tunnel_id_from_cfg() } else { tun_in };
+        if !tunnel_id.is_empty() && !zone_id.is_empty() {
+            let target = format!("{}.cfargotunnel.com", tunnel_id);
+            for rec_name in [dom_c.clone(), format!("*.{}", dom_c)] {
+                let payload = serde_json::json!({
+                    "type": "CNAME",
+                    "name": rec_name,
+                    "content": target,
+                    "ttl": 1,
+                    "proxied": true
+                }).to_string();
+                match cf_api_call(&token, "POST", &format!("/zones/{}/dns_records", zone_id), Some(&payload)) {
+                    Ok(v) if v.get("success").and_then(|x| x.as_bool()) == Some(true) => {
+                        steps.push(format!("DNS CNAME {} -> {} (Proxied) OK", rec_name, target));
+                    }
+                    Ok(v) => {
+                        let m = v.get("errors").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|o| o.get("message")).and_then(|s| s.as_str()).unwrap_or("sudah ada/skip");
+                        steps.push(format!("DNS CNAME {}: {}", rec_name, m));
+                    }
+                    Err(e) => steps.push(format!("DNS CNAME {} error: {}", rec_name, e)),
+                }
+            }
+        }
+
+        // 4. Enable Always Use HTTPS + Automatic HTTPS Rewrites (best effort)
+        if !zone_id.is_empty() {
+            for setting in ["always_use_https", "automatic_https_rewrites"] {
+                if let Ok(v) = cf_api_call(&token, "PATCH", &format!("/zones/{}/settings/{}", zone_id, setting), Some("{\"value\":\"on\"}")) {
+                    if v.get("success").and_then(|x| x.as_bool()) == Some(true) {
+                        steps.push(format!("Cloudflare {} = ON", setting));
+                    }
+                }
+            }
+        }
+
+        // 5. Add ingress to cloudflared config.yml
+        match ensure_cloudflared_ingress(&dom_c, listen_port) {
+            Ok(m) => steps.push(m),
+            Err(e) => steps.push(format!("Ingress warning: {}", e)),
+        }
+
+        // 6. Create Nginx VirtualHost & starter site
+        match cpanel::create_domain(&dom_c, &mode_c, proxy_port, listen_port, true, false) {
+            Ok(m) => steps.push(format!("Nginx & Web Root OK: {}", m)),
+            Err(e) => steps.push(format!("Nginx info: {}", e)),
+        }
+
+        Ok(serde_json::json!({
+            "ok": true,
+            "domain": dom_c,
+            "zone_id": zone_id,
+            "status": zone_status,
+            "name_servers": name_servers,
+            "steps": steps,
+        }))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+
+    match res {
+        Ok(v) => {
+            audit_log("domain_onboard", &sess.username, &addr.ip().to_string(), &dom);
+            Json(v).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"detail": e}))).into_response(),
+    }
 }
 
 async fn api_domains_delete(

@@ -561,9 +561,11 @@
                 <label class="checkbox-inline"><input type="checkbox" id="dom-auto-cf" checked /> Auto-create Cloudflare DNS</label>
                 <label class="checkbox-inline"><input type="checkbox" id="dom-hosts" checked /> Tambah ke /etc/hosts lokal</label>
               </div>
-              <div>
-                <button id="btn-dom-create" class="btn primary">+ Add Domain</button>
+              <div class="panel-actions">
+                <button id="btn-dom-create" class="btn primary">+ Add Domain (Lokal/Nginx)</button>
+                <button id="btn-dom-onboard" class="btn blue">🚀 Auto-Onboard Cloudflare + Tunnel + Nginx (1-Klik)</button>
               </div>
+              <pre id="dom-onboard-result" class="log-box hidden" style="margin-top:10px;max-height:220px"></pre>
             </div>
           </div>
           <div class="card">
@@ -625,8 +627,10 @@
           <div class="card">
             <h3>Cloudflare DNS Manager</h3>
             <div class="toolbar-row">
-              <input type="password" id="cf-token" placeholder="Cloudflare API Token" />
-              <input type="text" id="cf-zone" placeholder="Zone ID" />
+              <input type="password" id="cf-token" placeholder="Cloudflare API Token (Zone:Edit + DNS:Edit)" />
+              <input type="text" id="cf-zone" placeholder="Default Zone ID" />
+              <input type="text" id="cf-account" placeholder="Account ID (opsional)" />
+              <input type="text" id="cf-tunnel" placeholder="Tunnel ID (auto-detect)" />
               <button id="btn-cf-save" class="btn">Simpan</button>
               <button id="btn-cf-load" class="btn blue">Muat DNS</button>
             </div>
@@ -1384,6 +1388,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261214i"></script>
+  <script src="/static/js/app.js?v=20261216a"></script>
 </body>
 </html>

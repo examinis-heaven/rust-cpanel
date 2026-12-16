@@ -468,6 +468,8 @@
       $("smtp-host").value = sm.host || ""; $("smtp-port").value = sm.port || 465; $("smtp-user").value = sm.username || ""; $("smtp-pass").value = sm.password || ""; $("smtp-from").value = sm.from || ""; $("smtp-to").value = sm.to || "";
       const cf = await api("/api/cpanel/cloudflare/config");
       $("cf-token").value = cf.api_token || ""; $("cf-zone").value = cf.zone_id || "";
+      if ($("cf-account")) $("cf-account").value = cf.account_id || "";
+      if ($("cf-tunnel")) $("cf-tunnel").value = cf.tunnel_id || "";
       const sk = await api("/api/cpanel/sshkeys"); $("ssh-keys-list").textContent = (sk.keys || []).join("\n") || "(belum ada key)";
       const cr = await api("/api/cpanel/cron"); $("cron-jobs-text").value = (cr.jobs || []).join("\n");
       const ipb = await api("/api/cpanel/security/ipblock"); $("ipblock-text").value = (ipb.ips || []).join("\n");
@@ -924,7 +926,36 @@
       loadEmailDns();
     } catch (e) { toast(e.message); }
   };
-  $("btn-cf-save").onclick = async () => { await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim() }) }); toast("Cloudflare disimpan"); };
+  $("btn-cf-save").onclick = async () => { await api("/api/cpanel/cloudflare/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_token: $("cf-token").value.trim(), zone_id: $("cf-zone").value.trim(), account_id: $("cf-account")?.value.trim() || "", tunnel_id: $("cf-tunnel")?.value.trim() || "" }) }); toast("Cloudflare disimpan"); };
+  if ($("btn-dom-onboard")) $("btn-dom-onboard").onclick = async () => {
+    const dom = $("dom-name").value.trim();
+    if (!dom) return toast("Masukkan nama domain baru (mis. is-fast.my.id)");
+    const box = $("dom-onboard-result");
+    box.classList.remove("hidden");
+    box.textContent = `Mendaftarkan ${dom} ke Cloudflare + Tunnel + Nginx...`;
+    try {
+      const r = await api("/api/cpanel/domains/onboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domain: dom,
+          mode: $("dom-mode").value,
+          proxy_port: Number($("dom-proxy-port").value) || 3000,
+          listen_port: Number($("dom-listen-port").value) || 8081,
+        }),
+      });
+      const ns = (r.name_servers || []).map((n, i) => `  NS${i + 1}: ${n}`).join("\n");
+      box.textContent =
+        `[OK] Domain ${r.domain} selesai di-onboard! (Zone ID: ${r.zone_id}, Status: ${r.status})\n\n` +
+        `LANGKAH TERAKHIR — Pasang Nameserver ini di Registrar domain Anda:\n${ns || "  (cek dashboard Cloudflare)"}\n\n` +
+        `Detail Proses:\n- ` + (r.steps || []).join("\n- ");
+      toast(`Domain ${r.domain} berhasil di-onboard!`);
+      loadCpanel();
+    } catch (e) {
+      box.textContent = `[GAGAL] ${e.message}`;
+      toast(e.message);
+    }
+  };
   $("btn-cf-load").onclick = async () => {
     try {
       const r = await api("/api/cpanel/cloudflare/records");
