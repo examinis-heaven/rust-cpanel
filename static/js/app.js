@@ -1179,13 +1179,25 @@
       const c = await api("/api/cpanel/gsc/config");
       const badge = $("gsc-conn-badge");
       if (c.configured) {
-        badge.textContent = c.has_service_account ? "Service Account Aktif" : "OAuth2 Token Aktif";
+        if (c.auth_mode === "oauth2_refresh") {
+          badge.textContent = "OAuth2 Permanen Aktif";
+        } else if (c.auth_mode === "service_account") {
+          badge.textContent = "Service Account Aktif";
+        } else {
+          badge.textContent = "OAuth2 Token Aktif";
+        }
         badge.style.background = "rgba(16,185,129,0.2)";
         badge.style.color = "#34d399";
       } else {
         badge.textContent = "Belum Terhubung";
         badge.style.background = "";
         badge.style.color = "";
+      }
+      if ($("gsc-oauth-cid") && c.oauth_client_id) {
+        $("gsc-oauth-cid").value = c.oauth_client_id;
+      }
+      if ($("gsc-redirect-uri")) {
+        $("gsc-redirect-uri").textContent = `${location.origin}/api/cpanel/gsc/oauth-callback`;
       }
       if (c.client_email) {
         $("gsc-sa-email-info").classList.remove("hidden");
@@ -1355,6 +1367,42 @@
     } catch (e) { toast(e.message); }
   };
 
+  if ($("btn-gsc-oauth-save")) {
+    $("btn-gsc-oauth-save").onclick = async () => {
+      const cid = $("gsc-oauth-cid").value.trim();
+      const csec = $("gsc-oauth-csec").value.trim();
+      if (!cid && !csec) return toast("Isi OAuth2 Client ID & Client Secret dulu");
+      try {
+        await api("/api/cpanel/gsc/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ oauth_client_id: cid, oauth_client_secret: csec }),
+        });
+        $("gsc-oauth-csec").value = "";
+        toast("OAuth2 Client disimpan! Klik 'Hubungkan Akun Google'.");
+        loadGscConfig();
+      } catch (e) { toast(e.message); }
+    };
+  }
+  if ($("btn-gsc-oauth-connect")) {
+    $("btn-gsc-oauth-connect").onclick = async () => {
+      try {
+        // Save inline client_id/secret if user typed them directly before clicking Connect
+        const cid = $("gsc-oauth-cid").value.trim();
+        const csec = $("gsc-oauth-csec").value.trim();
+        if (cid || csec) {
+          await api("/api/cpanel/gsc/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ oauth_client_id: cid, oauth_client_secret: csec }),
+          });
+          $("gsc-oauth-csec").value = "";
+        }
+        const r = await api("/api/cpanel/gsc/oauth-url", { method: "POST" });
+        if (r.auth_url) location.href = r.auth_url;
+      } catch (e) { toast(e.message); }
+    };
+  }
   if ($("btn-gsc-save")) {
     $("btn-gsc-save").onclick = async () => {
       try {
@@ -1523,54 +1571,53 @@
   };
 
   window.__showGscTutorial = () => {
-    const emailEl = $("gsc-sa-email-info")?.querySelector("code");
-    const saEmail = emailEl ? emailEl.textContent.trim() : "";
-    const emailSnippet = saEmail
-      ? `<div class="tut-copy-row"><code>${gscEsc(saEmail)}</code> <button type="button" class="btn small" onclick="window.__copyText('${gscEsc(saEmail)}','Service Account Email')">Salin Email</button></div>`
-      : `<div class="small-text muted" style="margin-top:4px">(Email akan muncul otomatis di bawah form setelah Anda menyimpan Service Account JSON.)</div>`;
-
+    const redirectUri = `${location.origin}/api/cpanel/gsc/oauth-callback`;
     const body = `
       <div class="tut-wrap">
         <div class="tut-note tut-ok">
-          <b>Rekomendasi: Service Account JSON (Zero-Expiry).</b> Token otomatis diperbarui di server (RS256 via <code>openssl</code>) tanpa perlu login ulang. Private key tidak pernah ditampilkan kembali ke browser.
+          <b>⭐ Metode Terbukti 100% Work: OAuth2 Permanen (Refresh Token).</b>
+          Menggunakan akun Google pemilik GSC secara langsung — <b>otomatis refresh selamanya</b>, bebas dari bug Google <i>"email tidak ditemukan"</i> pada Service Account baru.
         </div>
         <div class="tut-step">
           <span class="tut-num">1</span>
-          <div>Buka <a href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" target="_blank" rel="noopener">Google Cloud Console → Search Console API</a> → pilih project Anda (atau buat baru) → klik <b>Enable (Aktifkan)</b>.</div>
+          <div>Buka <a href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" target="_blank" rel="noopener">Google Cloud Console → Search Console API</a> → pilih project (atau buat baru) → klik <b>Enable (Aktifkan)</b>.</div>
         </div>
         <div class="tut-step">
           <span class="tut-num">2</span>
-          <div>Buka <b>IAM &amp; Admin → Service Accounts</b> → klik <b>+ Create Service Account</b> → beri nama (mis. <code>rust-panel-gsc</code>) → klik <b>Done</b>.</div>
-        </div>
-        <div class="tut-step">
-          <span class="tut-num">3</span>
-          <div>Klik Service Account yang baru dibuat → tab <b>Keys</b> → <b>Add Key → Create new key</b> → pilih <b>JSON</b> → klik <b>Create</b>. File JSON akan terunduh otomatis.</div>
-        </div>
-        <div class="tut-step">
-          <span class="tut-num">4</span>
-          <div>Buka file JSON tersebut dengan Notepad/VS Code, salin seluruh isinya, tempel ke kolom <b>Service Account JSON</b> di <code>#gsc</code> → klik <b>Simpan</b>. Badge akan berubah hijau menjadi <b>Service Account Aktif</b>.</div>
-        </div>
-        <div class="tut-step">
-          <span class="tut-num">5</span>
-          <div><b>Wajib! Beri akses di Google Search Console</b> (role IAM di Google Cloud <i>tidak</i> otomatis memberi akses GSC):
-            <br>Buka <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console</a> → pilih setiap properti web → <b>Setelan (Settings) → Pengguna dan izin (Users and permissions) → Tambahkan pengguna</b> → tempel email Service Account dengan izin <b>Penuh (Full)</b> atau <b>Pemilik (Owner)</b>:
-            ${emailSnippet}
+          <div>Buka <b>Google Auth Platform / OAuth Consent Screen</b>:
+            <br>• User type: <b>External</b> (mode Testing)
+            <br>• App name: <code>Rust cPanel GSC</code> &amp; email kontak Anda
+            <br>• <b>Audience → Test users → Add users:</b> tambahkan email Google pemilik properti Search Console Anda! <i>(Wajib agar login diizinkan di mode Testing.)</i>
           </div>
         </div>
         <div class="tut-step">
-          <span class="tut-num">6</span>
-          <div>Kembali ke tab <code>#gsc</code> → klik <b>🔄 Muat Properties</b>. Seluruh web yang sudah diberi izin akan tampil lengkap dengan KPI (Klik, Impresi, CTR, Posisi), Grafik Tren, Sitemaps Manager, dan URL/Batch Inspector!</div>
-        </div>
-        <div class="tut-note">
-          <b>Troubleshooting Error "email tidak ditemukan":</b> Jika Google Search Console menolak menambahkan email <code>iam.gserviceaccount.com</code> dengan pesan tersebut, artinya Service Account baru dibuat dan direktori Google masih propagasi. Tunggu <b>15 menit – beberapa jam (maks 24 jam)</b> lalu coba tambahkan kembali.
+          <span class="tut-num">3</span>
+          <div>Buka <b>APIs &amp; Services → Credentials → + Create Credentials → OAuth client ID</b>:
+            <br>• Application type: <b>Web application</b>
+            <br>• Name: <code>Rust cPanel GSC</code>
+            <br>• <b>Authorized redirect URIs → + Add URI:</b>
+            <div class="tut-copy-row"><code>${gscEsc(redirectUri)}</code> <button type="button" class="btn small" onclick="window.__copyText('${gscEsc(redirectUri)}','Redirect URI')">Salin URI</button></div>
+            <br>Klik <b>Create</b> → salin <b>Client ID</b> dan <b>Client Secret</b>.
+          </div>
         </div>
         <div class="tut-step">
-          <span class="tut-num">A</span>
-          <div><b>Alternatif Instan (OAuth2 Access Token sementara):</b> Jika tidak ingin menunggu propagasi Service Account, buka <a href="https://developers.google.com/oauthplayground/" target="_blank" rel="noopener">Google OAuth2 Playground</a> → Step 1 pilih scope <code>https://www.googleapis.com/auth/webmasters</code> → <b>Authorize APIs</b> → Step 2 klik <b>Exchange authorization code for tokens</b> → salin <b>Access token</b> → tempel ke kolom <i>OAuth2 Access Token</i> di panel → klik <b>Simpan</b>. <span class="muted">(Berlaku ±1 jam.)</span></div>
+          <span class="tut-num">4</span>
+          <div>Di menu <code>#gsc</code> panel ini, tempel <b>Client ID</b> &amp; <b>Client Secret</b> pada kotak hijau <b>OAuth2 Permanen</b> → klik <b>Simpan Client</b> → klik <b>🔗 Hubungkan Akun Google</b>.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">5</span>
+          <div>Pilih akun Google Anda → jika muncul peringatan <i>"Google hasn't verified this app"</i>, klik <b>Continue / Lanjutkan</b> → klik <b>Allow / Izinkan</b>. Anda akan otomatis kembali ke <code>#gsc</code> dengan badge hijau <b>OAuth2 Permanen Aktif</b>!</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">6</span>
+          <div>Klik <b>🔄 Muat Properties</b> — seluruh website terverifikasi Anda langsung muncul lengkap dengan KPI (Klik, Impresi, CTR, Posisi), Grafik Tren, Sitemaps Manager, dan URL/Batch Inspection.</div>
+        </div>
+        <div class="tut-note">
+          <b>Catatan Service Account (Opsional):</b> Google Search Console memiliki bug UI di mana Service Account baru sering ditolak dengan pesan <i>"email tidak ditemukan"</i> (butuh 24–48 jam+ atau pakai Service Account lama). Karena itu, gunakan metode <b>OAuth2 Permanen</b> di atas agar langsung terhubung detik ini juga.
         </div>
       </div>
     `;
-    showModal("📘 Panduan Setup Google Search Console API", body, [{ label: "Tutup", cls: "primary", onClick: closeModal }]);
+    showModal("📘 Panduan Setup Google Search Console API (Terbukti Work)", body, [{ label: "Tutup", cls: "primary", onClick: closeModal }]);
   };
 
   async function initApp() {

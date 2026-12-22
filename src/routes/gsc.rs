@@ -1,7 +1,7 @@
 use axum::{
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, Method, StatusCode},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -184,8 +184,64 @@ fn exchange_service_account_token(sa_json: &str) -> Result<String, String> {
     }
 }
 
+fn exchange_oauth_refresh_token(client_id: &str, client_secret: &str, refresh_token: &str) -> Result<String, String> {
+    let cache_key = format!("oauth:{}", client_id);
+    let now = now_unix();
+    if let Ok(g) = token_cache().lock() {
+        if let Some((ref k, ref tok, exp)) = *g {
+            if k == &cache_key && exp > now + 60 {
+                return Ok(tok.clone());
+            }
+        }
+    }
+    let form_body = format!(
+        "client_id={}&client_secret={}&refresh_token={}&grant_type=refresh_token",
+        pct_encode(client_id),
+        pct_encode(client_secret),
+        pct_encode(refresh_token)
+    );
+    let out = Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "-d",
+            &form_body,
+            "https://oauth2.googleapis.com/token",
+        ])
+        .output()
+        .map_err(|e| format!("curl gagal dijalankan: {}", e))?;
+    let txt = String::from_utf8_lossy(&out.stdout).into_owned();
+    let v: serde_json::Value =
+        serde_json::from_str(&txt).map_err(|_| format!("OAuth2 refresh non-JSON: {}", txt))?;
+    if let Some(tok) = v.get("access_token").and_then(|x| x.as_str()) {
+        let expires_in = v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600);
+        if let Ok(mut g) = token_cache().lock() {
+            *g = Some((cache_key, tok.to_string(), now + expires_in));
+        }
+        Ok(tok.to_string())
+    } else {
+        let err = v
+            .get("error_description")
+            .or_else(|| v.get("error"))
+            .and_then(|x| x.as_str())
+            .unwrap_or(&txt);
+        Err(format!("OAuth2 refresh token gagal: {}", err))
+    }
+}
+
 fn resolve_gsc_token() -> Result<String, String> {
     let gsc = load_config().gsc;
+    let cid = gsc.oauth_client_id.trim();
+    let csec = gsc.oauth_client_secret.trim();
+    let rtok = gsc.oauth_refresh_token.trim();
+    if !cid.is_empty() && !csec.is_empty() && !rtok.is_empty() {
+        return exchange_oauth_refresh_token(cid, csec, rtok);
+    }
     let sa = gsc.service_account_json.trim();
     if !sa.is_empty() {
         return exchange_service_account_token(sa);
@@ -194,7 +250,7 @@ fn resolve_gsc_token() -> Result<String, String> {
     if !tok.is_empty() {
         return Ok(tok.to_string());
     }
-    Err("Google Search Console belum dikonfigurasi. Tempel Service Account JSON atau OAuth2 Access Token terlebih dahulu.".into())
+    Err("Google Search Console belum dikonfigurasi. Hubungkan OAuth2 Permanen atau tempel Service Account JSON terlebih dahulu.".into())
 }
 
 fn gsc_api_call(
@@ -266,6 +322,8 @@ fn fmt_date_days_ago(days_ago: i64) -> String {
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/cpanel/gsc/config", get(api_gsc_get).post(api_gsc_save))
+        .route("/api/cpanel/gsc/oauth-url", post(api_gsc_oauth_url))
+        .route("/api/cpanel/gsc/oauth-callback", get(api_gsc_oauth_callback))
         .route(
             "/api/cpanel/gsc/sites",
             get(api_gsc_sites_list)
@@ -294,13 +352,29 @@ async fn api_gsc_get(
     let gsc = load_config().gsc;
     let has_sa = !gsc.service_account_json.trim().is_empty();
     let has_tok = !gsc.access_token.trim().is_empty();
+    let has_oauth_client =
+        !gsc.oauth_client_id.trim().is_empty() && !gsc.oauth_client_secret.trim().is_empty();
+    let has_oauth_refresh = has_oauth_client && !gsc.oauth_refresh_token.trim().is_empty();
     let client_email = if has_sa {
         extract_client_email(gsc.service_account_json.trim()).unwrap_or_default()
     } else {
         String::new()
     };
+    let auth_mode = if has_oauth_refresh {
+        "oauth2_refresh"
+    } else if has_sa {
+        "service_account"
+    } else if has_tok {
+        "access_token"
+    } else {
+        "none"
+    };
     Json(serde_json::json!({
-        "configured": has_sa || has_tok,
+        "configured": has_oauth_refresh || has_sa || has_tok,
+        "auth_mode": auth_mode,
+        "has_oauth_client": has_oauth_client,
+        "has_oauth_refresh": has_oauth_refresh,
+        "oauth_client_id": gsc.oauth_client_id,
         "has_service_account": has_sa,
         "client_email": client_email,
         "has_access_token": has_tok,
@@ -315,6 +389,12 @@ struct GscSaveReq {
     service_account_json: String,
     #[serde(default)]
     access_token: String,
+    #[serde(default)]
+    oauth_client_id: String,
+    #[serde(default)]
+    oauth_client_secret: String,
+    #[serde(default)]
+    oauth_refresh_token: String,
     #[serde(default)]
     default_site: String,
     #[serde(default)]
@@ -336,8 +416,23 @@ async fn api_gsc_save(
     if body.clear_credentials {
         cfg.gsc.service_account_json.clear();
         cfg.gsc.access_token.clear();
+        cfg.gsc.oauth_client_id.clear();
+        cfg.gsc.oauth_client_secret.clear();
+        cfg.gsc.oauth_refresh_token.clear();
         clear_token_cache();
     } else {
+        if !body.oauth_client_id.trim().is_empty() {
+            cfg.gsc.oauth_client_id = body.oauth_client_id.trim().to_string();
+            clear_token_cache();
+        }
+        if !body.oauth_client_secret.trim().is_empty() {
+            cfg.gsc.oauth_client_secret = body.oauth_client_secret.trim().to_string();
+            clear_token_cache();
+        }
+        if !body.oauth_refresh_token.trim().is_empty() {
+            cfg.gsc.oauth_refresh_token = body.oauth_refresh_token.trim().to_string();
+            clear_token_cache();
+        }
         let sa = body.service_account_json.trim();
         if !sa.is_empty() {
             let v: serde_json::Value = match serde_json::from_str(sa) {
@@ -384,14 +479,174 @@ async fn api_gsc_save(
         &format!("default_site={}", cfg.gsc.default_site),
     );
     let client_email = extract_client_email(cfg.gsc.service_account_json.trim()).unwrap_or_default();
+    let has_oauth_client =
+        !cfg.gsc.oauth_client_id.trim().is_empty() && !cfg.gsc.oauth_client_secret.trim().is_empty();
+    let has_oauth_refresh = has_oauth_client && !cfg.gsc.oauth_refresh_token.trim().is_empty();
     Json(serde_json::json!({
         "ok": true,
+        "has_oauth_client": has_oauth_client,
+        "has_oauth_refresh": has_oauth_refresh,
         "has_service_account": !cfg.gsc.service_account_json.trim().is_empty(),
         "client_email": client_email,
         "has_access_token": !cfg.gsc.access_token.trim().is_empty(),
         "default_site": cfg.gsc.default_site,
     }))
     .into_response()
+}
+
+fn build_redirect_uri(headers: &HeaderMap) -> String {
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("panel.danuseptiadi.my.id");
+    let scheme = if host.starts_with("127.0.0.1") || host.starts_with("localhost") {
+        "http"
+    } else {
+        "https"
+    };
+    format!("{}://{}/api/cpanel/gsc/oauth-callback", scheme, host)
+}
+
+async fn api_gsc_oauth_url(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    if let Err(e) = require_auth(&st, &headers, &method) {
+        return e.into_response();
+    }
+    let gsc = load_config().gsc;
+    let cid = gsc.oauth_client_id.trim();
+    let csec = gsc.oauth_client_secret.trim();
+    if cid.is_empty() || csec.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"detail": "Simpan OAuth2 Client ID dan Client Secret terlebih dahulu."})),
+        )
+            .into_response();
+    }
+    let redirect = build_redirect_uri(&headers);
+    let auth_url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent",
+        pct_encode(cid),
+        pct_encode(&redirect),
+        pct_encode("https://www.googleapis.com/auth/webmasters")
+    );
+    Json(serde_json::json!({
+        "ok": true,
+        "auth_url": auth_url,
+        "redirect_uri": redirect,
+    }))
+    .into_response()
+}
+
+async fn api_gsc_oauth_callback(
+    State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: Method,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    // Require authenticated panel session cookie so random visitors cannot hijack callback
+    let sess = match require_auth(&st, &headers, &method) {
+        Ok(s) => s,
+        Err(_) => {
+            return Html("<h3>Sesi panel habis. Silakan login kembali ke Rust cPanel lalu ulangi koneksi OAuth2.</h3>".to_string()).into_response();
+        }
+    };
+    if let Some(err) = q.get("error") {
+        return Html(format!(
+            "<h3>Otorisasi Google dibatalkan / gagal: {}</h3><p><a href=\"/#gsc\">Kembali ke #gsc</a></p>",
+            err
+        ))
+        .into_response();
+    }
+    let code = q.get("code").cloned().unwrap_or_default();
+    if code.is_empty() {
+        return Html("<h3>Parameter code tidak ditemukan.</h3><p><a href=\"/#gsc\">Kembali ke #gsc</a></p>".to_string()).into_response();
+    }
+    let redirect = build_redirect_uri(&headers);
+    let res = tokio::task::spawn_blocking(move || {
+        let mut cfg = load_config();
+        let cid = cfg.gsc.oauth_client_id.trim().to_string();
+        let csec = cfg.gsc.oauth_client_secret.trim().to_string();
+        if cid.is_empty() || csec.is_empty() {
+            return Err("Client ID / Client Secret belum tersimpan.".to_string());
+        }
+        let form_body = format!(
+            "code={}&client_id={}&client_secret={}&redirect_uri={}&grant_type=authorization_code",
+            pct_encode(&code),
+            pct_encode(&cid),
+            pct_encode(&csec),
+            pct_encode(&redirect)
+        );
+        let out = Command::new("curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "15",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/x-www-form-urlencoded",
+                "-d",
+                &form_body,
+                "https://oauth2.googleapis.com/token",
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let txt = String::from_utf8_lossy(&out.stdout).into_owned();
+        let v: serde_json::Value =
+            serde_json::from_str(&txt).map_err(|_| format!("Token response non-JSON: {}", txt))?;
+        let rtok = v
+            .get("refresh_token")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let atok = v
+            .get("access_token")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        if rtok.is_empty() && atok.is_empty() {
+            let err = v
+                .get("error_description")
+                .or_else(|| v.get("error"))
+                .and_then(|x| x.as_str())
+                .unwrap_or(&txt);
+            return Err(format!("Pertukaran token gagal: {}", err));
+        }
+        if !rtok.is_empty() {
+            cfg.gsc.oauth_refresh_token = rtok;
+        }
+        if !atok.is_empty() {
+            let expires_in = v.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600);
+            if let Ok(mut g) = token_cache().lock() {
+                *g = Some((format!("oauth:{}", cid), atok, now_unix() + expires_in));
+            }
+        }
+        save_config(&cfg)?;
+        Ok::<bool, String>(!cfg.gsc.oauth_refresh_token.trim().is_empty())
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+
+    match res {
+        Ok(has_refresh) => {
+            audit_log(
+                "gsc_oauth_connected",
+                &sess.username,
+                &addr.ip().to_string(),
+                &format!("has_refresh={}", has_refresh),
+            );
+            Html(r#"<!doctype html><meta http-equiv="refresh" content="1;url=/#gsc"><body style="background:#0b1120;color:#e2e8f0;font-family:sans-serif;padding:40px;text-align:center"><h2>✅ Google Search Console Berhasil Terhubung (OAuth2 Permanen)!</h2><p>Mengalihkan kembali ke panel...</p><p><a style="color:#38bdf8" href="/#gsc">Klik di sini jika tidak otomatis kembali</a></p></body>"#.to_string()).into_response()
+        }
+        Err(e) => Html(format!(
+            r#"<!doctype html><body style="background:#0b1120;color:#e2e8f0;font-family:sans-serif;padding:40px"><h2>❌ Gagal Menghubungkan OAuth2</h2><p style="color:#f87171">{}</p><p><a style="color:#38bdf8" href="/#gsc">← Kembali ke #gsc</a></p></body>"#,
+            e
+        ))
+        .into_response(),
+    }
 }
 
 async fn api_gsc_sites_list(

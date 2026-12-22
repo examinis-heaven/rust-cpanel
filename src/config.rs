@@ -55,6 +55,12 @@ pub struct GscConfig {
     #[serde(default)]
     pub access_token: String,
     #[serde(default)]
+    pub oauth_client_id: String,
+    #[serde(default)]
+    pub oauth_client_secret: String,
+    #[serde(default)]
+    pub oauth_refresh_token: String,
+    #[serde(default)]
     pub default_site: String,
 }
 

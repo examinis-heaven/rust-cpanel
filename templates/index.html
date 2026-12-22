@@ -773,8 +773,18 @@
               <b>Rekomendasi (Zero-Expiry):</b> Buat <i>Service Account</i> di Google Cloud → aktifkan <b>Google Search Console API</b> → unduh file JSON → tempel isinya di bawah. Lalu tambahkan <code>client_email</code> Service Account tersebut sebagai <b>Owner / Full User</b> di properti Search Console Anda. (Alternatif: tempel OAuth2 Access Token sementara.)
             </p>
             <div class="form-stack">
-              <label class="small-text">Service Account JSON (disimpan aman di server, RS256 auto-refresh token)
-                <textarea id="gsc-sa-json" rows="4" placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'></textarea>
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.28)">
+                <b class="small-text" style="display:block;margin-bottom:6px;color:#6ee7b7">⭐ OAuth2 Permanen (Rekomendasi — Bebas Bug Service Account)</b>
+                <div class="toolbar-row" style="margin:0">
+                  <input type="text" id="gsc-oauth-cid" placeholder="OAuth2 Client ID (.apps.googleusercontent.com)" />
+                  <input type="password" id="gsc-oauth-csec" placeholder="OAuth2 Client Secret" />
+                  <button id="btn-gsc-oauth-save" class="btn small">Simpan Client</button>
+                  <button id="btn-gsc-oauth-connect" class="btn primary small">🔗 Hubungkan Akun Google</button>
+                </div>
+                <div class="muted small-text" style="margin-top:6px">Authorized Redirect URI: <code id="gsc-redirect-uri">https://panel.danuseptiadi.my.id/api/cpanel/gsc/oauth-callback</code></div>
+              </div>
+              <label class="small-text">Alternatif: Service Account JSON (disimpan aman di server, RS256 auto-refresh token)
+                <textarea id="gsc-sa-json" rows="3" placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'></textarea>
               </label>
               <div class="toolbar-row" style="margin:0">
                 <input type="password" id="gsc-access-token" placeholder="Atau OAuth2 Access Token (opsional)" />
@@ -1616,6 +1626,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261222b"></script>
+  <script src="/static/js/app.js?v=20261222d"></script>
 </body>
 </html>
