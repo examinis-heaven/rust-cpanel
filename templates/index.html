@@ -6,7 +6,7 @@
   <title>cPanel — Rust Server Administrator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff6c2c'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='32'%3EcP%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/css/xterm.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261216e" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261222b" />
 </head>
 <body>
   <div id="toast-container"></div>
@@ -538,7 +538,7 @@
             <div class="mod-header-title">
               <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
               <div>
-                <h2>Addon Domains</h2>
+                <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Addon Domains <button type="button" class="info-ico-btn" onclick="window.__showCloudflareTutorial()" title="Tutorial setup Cloudflare 1-API-Token &amp; Addon Domain">i</button></h2>
                 <p class="muted">Tambahkan domain utama atau addon domain baru beserta VirtualHost Nginx dan folder web root.</p>
               </div>
             </div>
@@ -630,7 +630,7 @@
           </div>
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <h3 style="margin:0;border:none;padding:0">Cloudflare Control Center (All-in-One — 1 API Token)</h3>
+              <h3 style="margin:0;border:none;padding:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap">Cloudflare Control Center (All-in-One — 1 API Token) <button type="button" class="info-ico-btn" onclick="window.__showCloudflareTutorial()" title="Panduan step-by-step setup Cloudflare API Token">i</button></h3>
               <div class="panel-actions" style="margin:0">
                 <button id="btn-cf-preset" class="btn primary small">⚡ Preset Optimal (13 Fitur Gratis)</button>
                 <button id="btn-cf-actcheck" class="btn small">🔄 Cek Nameserver</button>
@@ -766,7 +766,7 @@
           <!-- Credentials & Setup Card -->
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <h3 style="margin:0;border:none;padding:0">1. Koneksi Google Search Console API</h3>
+              <h3 style="margin:0;border:none;padding:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap">1. Koneksi Google Search Console API <button type="button" class="info-ico-btn" onclick="window.__showGscTutorial()" title="Panduan step-by-step setup Google Search Console API">i</button></h3>
               <span id="gsc-conn-badge" class="badge">Belum Terhubung</span>
             </div>
             <p class="muted small-text" style="margin-top:0">
@@ -1616,6 +1616,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261222a"></script>
+  <script src="/static/js/app.js?v=20261222b"></script>
 </body>
 </html>

@@ -1459,6 +1459,120 @@
     };
   }
 
+  // =====================================================================
+  // STEP-BY-STEP REAL WORKING TUTORIAL MODALS (Cloudflare & GSC)
+  // =====================================================================
+  window.__copyText = async (txt, label) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast(`${label || "Teks"} berhasil disalin!`);
+    } catch {
+      toast("Gagal menyalin otomatis, silakan salin manual.");
+    }
+  };
+
+  window.__showCloudflareTutorial = () => {
+    const body = `
+      <div class="tut-wrap">
+        <div class="tut-note tut-ok">
+          <b>Cukup 1 API Token Cloudflare</b> untuk mengatur semua domain, subdomain, DNS, SSL, cache, dan 19 fitur gratis langsung dari Rust cPanel — tanpa perlu membuka dashboard Cloudflare lagi.
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">1</span>
+          <div>Buka <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">dash.cloudflare.com/profile/api-tokens</a> → klik <b>Create Token</b> → pilih <b>Create Custom Token</b> (<i>Get started</i>).</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">2</span>
+          <div>Beri nama bebas, misal: <code>Rust cPanel Full Control</code>. Lalu tambahkan <b>6 Permissions</b> berikut persis:
+            <ul style="margin:6px 0 0;padding-left:18px">
+              <li><code>Account</code> → <code>Account Settings</code> → <code>Read</code></li>
+              <li><code>Account</code> → <code>Cloudflare Tunnel</code> → <code>Edit</code></li>
+              <li><code>Zone</code> → <code>Zone</code> → <code>Edit</code></li>
+              <li><code>Zone</code> → <code>DNS</code> → <code>Edit</code></li>
+              <li><code>Zone</code> → <code>Zone Settings</code> → <code>Edit</code></li>
+              <li><code>Zone</code> → <code>Cache Purge</code> → <code>Purge</code></li>
+            </ul>
+          </div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">3</span>
+          <div>Pada bagian Resources, pastikan pilih:
+            <br>• <b>Account Resources:</b> <code>Include</code> → <code>All accounts</code>
+            <br>• <b>Zone Resources:</b> <code>Include</code> → <code>All zones</code>
+            <br>Klik <b>Continue to summary</b> → <b>Create Token</b> → <b>Copy Token</b> (hanya tampil 1x!).
+          </div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">4</span>
+          <div>Tempel token ke kolom <b>Cloudflare API Token</b> di menu <b>Cloudflare DNS &amp; Nginx</b> (<code>#dns</code>) → klik <b>Simpan</b>. <b>Account ID</b>, <b>Zone ID</b>, dan <b>Tunnel ID</b> akan terdeteksi otomatis!</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">5</span>
+          <div>Klik <b>Muat Semua Zone</b> → pilih domain → klik <b>⚡ Preset Optimal (13 Fitur Gratis)</b> untuk langsung mengaktifkan SSL Full, HTTPS, TLS 1.3, HTTP/3, Brotli, Early Hints, Always Online™, dan keamanan optimal.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">6</span>
+          <div><b>Menambah Domain Baru (<code>#domains</code>):</b> Masukkan domain baru → pilih mode <i>Static / Proxy</i> → sistem membuat Zone Cloudflare, aturan Tunnel, CNAME DNS, &amp; VirtualHost Nginx. Setelah itu arahkan 2 Nameserver (NS) di registrar domain Anda ke NS yang ditampilkan Cloudflare, lalu klik <b>🔄 Cek Nameserver</b>.</div>
+        </div>
+        <div class="tut-note">
+          <b>Tips Cepat:</b> Jika Anda mengubah file HTML/CSS/gambar dan belum berubah di browser, klik <b>Purge URL</b> (1 halaman) atau <b>🧹 Purge Everything Cache</b> — termasuk untuk menghapus cache <code>404</code> lama pada <code>favicon.ico</code>.
+        </div>
+      </div>
+    `;
+    showModal("📘 Panduan Setup Cloudflare (1 API Token)", body, [{ label: "Tutup", cls: "primary", onClick: closeModal }]);
+  };
+
+  window.__showGscTutorial = () => {
+    const emailEl = $("gsc-sa-email-info")?.querySelector("code");
+    const saEmail = emailEl ? emailEl.textContent.trim() : "";
+    const emailSnippet = saEmail
+      ? `<div class="tut-copy-row"><code>${gscEsc(saEmail)}</code> <button type="button" class="btn small" onclick="window.__copyText('${gscEsc(saEmail)}','Service Account Email')">Salin Email</button></div>`
+      : `<div class="small-text muted" style="margin-top:4px">(Email akan muncul otomatis di bawah form setelah Anda menyimpan Service Account JSON.)</div>`;
+
+    const body = `
+      <div class="tut-wrap">
+        <div class="tut-note tut-ok">
+          <b>Rekomendasi: Service Account JSON (Zero-Expiry).</b> Token otomatis diperbarui di server (RS256 via <code>openssl</code>) tanpa perlu login ulang. Private key tidak pernah ditampilkan kembali ke browser.
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">1</span>
+          <div>Buka <a href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" target="_blank" rel="noopener">Google Cloud Console → Search Console API</a> → pilih project Anda (atau buat baru) → klik <b>Enable (Aktifkan)</b>.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">2</span>
+          <div>Buka <b>IAM &amp; Admin → Service Accounts</b> → klik <b>+ Create Service Account</b> → beri nama (mis. <code>rust-panel-gsc</code>) → klik <b>Done</b>.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">3</span>
+          <div>Klik Service Account yang baru dibuat → tab <b>Keys</b> → <b>Add Key → Create new key</b> → pilih <b>JSON</b> → klik <b>Create</b>. File JSON akan terunduh otomatis.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">4</span>
+          <div>Buka file JSON tersebut dengan Notepad/VS Code, salin seluruh isinya, tempel ke kolom <b>Service Account JSON</b> di <code>#gsc</code> → klik <b>Simpan</b>. Badge akan berubah hijau menjadi <b>Service Account Aktif</b>.</div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">5</span>
+          <div><b>Wajib! Beri akses di Google Search Console</b> (role IAM di Google Cloud <i>tidak</i> otomatis memberi akses GSC):
+            <br>Buka <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console</a> → pilih setiap properti web → <b>Setelan (Settings) → Pengguna dan izin (Users and permissions) → Tambahkan pengguna</b> → tempel email Service Account dengan izin <b>Penuh (Full)</b> atau <b>Pemilik (Owner)</b>:
+            ${emailSnippet}
+          </div>
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">6</span>
+          <div>Kembali ke tab <code>#gsc</code> → klik <b>🔄 Muat Properties</b>. Seluruh web yang sudah diberi izin akan tampil lengkap dengan KPI (Klik, Impresi, CTR, Posisi), Grafik Tren, Sitemaps Manager, dan URL/Batch Inspector!</div>
+        </div>
+        <div class="tut-note">
+          <b>Troubleshooting Error "email tidak ditemukan":</b> Jika Google Search Console menolak menambahkan email <code>iam.gserviceaccount.com</code> dengan pesan tersebut, artinya Service Account baru dibuat dan direktori Google masih propagasi. Tunggu <b>15 menit – beberapa jam (maks 24 jam)</b> lalu coba tambahkan kembali.
+        </div>
+        <div class="tut-step">
+          <span class="tut-num">A</span>
+          <div><b>Alternatif Instan (OAuth2 Access Token sementara):</b> Jika tidak ingin menunggu propagasi Service Account, buka <a href="https://developers.google.com/oauthplayground/" target="_blank" rel="noopener">Google OAuth2 Playground</a> → Step 1 pilih scope <code>https://www.googleapis.com/auth/webmasters</code> → <b>Authorize APIs</b> → Step 2 klik <b>Exchange authorization code for tokens</b> → salin <b>Access token</b> → tempel ke kolom <i>OAuth2 Access Token</i> di panel → klik <b>Simpan</b>. <span class="muted">(Berlaku ±1 jam.)</span></div>
+        </div>
+      </div>
+    `;
+    showModal("📘 Panduan Setup Google Search Console API", body, [{ label: "Tutup", cls: "primary", onClick: closeModal }]);
+  };
+
   async function initApp() {
     const savedFont = localStorage.getItem("cp_term_font"); if (savedFont) $("term-font-size").value = savedFont;
     const savedTermTheme = localStorage.getItem("cp_term_theme"); if (savedTermTheme) $("term-theme").value = savedTermTheme;
