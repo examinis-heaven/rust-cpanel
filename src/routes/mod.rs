@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod domains;
 pub mod files;
+pub mod gsc;
 pub mod hosting;
 pub mod mail_ftp;
 pub mod pages;
@@ -21,6 +22,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(terminal::router())
         .merge(files::router())
         .merge(domains::router())
+        .merge(gsc::router())
         .merge(hosting::router())
         .merge(mail_ftp::router())
         .merge(runtimes::router())

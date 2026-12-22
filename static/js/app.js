@@ -153,7 +153,7 @@
   function switchTab(tab, updateHash = true) {
     if (tab === "files") { window.open("/filemanager", "_blank", "noopener"); return; }
     if (tab === "cpanel") tab = "domains";
-    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "ftp", "php", "nodejs", "rustlang", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
+    const validTabs = ["tools", "overview", "monitor", "processes", "terminal", "domains", "subdomains", "redirects", "dns", "gsc", "ftp", "php", "nodejs", "rustlang", "databases", "backups", "email", "security", "software", "diskusage", "errorpages", "packages", "network", "settings"];
     if (!validTabs.includes(tab)) tab = "tools";
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -161,7 +161,7 @@
     const titles = {
       tools: "Tools", overview: "Server Specs", monitor: "Monitoring Real-Time", processes: "Process Manager",
       terminal: "Terminal Full Access", files: "Online File Manager",
-      domains: "Addon Domains", subdomains: "Sub Domains", redirects: "Redirects", dns: "Cloudflare DNS & Nginx",
+      domains: "Addon Domains", subdomains: "Sub Domains", redirects: "Redirects", dns: "Cloudflare DNS & Nginx", gsc: "Google Search Console",
       ftp: "FTP Accounts", php: "Alter PHP Config & php.ini", nodejs: "Node.js Manager", rustlang: "Rust Toolchain Manager",
       databases: "SQLite Databases", backups: "Backups & Restore",
       email: "Email & SMTP Relay", security: "Security & SSL", software: "Apps, Stack Installer & Cron",
@@ -179,6 +179,7 @@
     if (tab === "processes") loadProcesses();
     if (["domains", "subdomains", "redirects", "dns", "databases", "backups", "email", "security", "software"].includes(tab)) loadCpanel();
     if (tab === "ftp") loadFtpAccounts();
+    if (tab === "gsc") loadGscConfig();
     if (tab === "php") loadPhpInfo();
     if (tab === "nodejs") loadNodeInfo();
     if (tab === "rustlang") loadRustInfo();
@@ -1163,6 +1164,300 @@
     $("audit-list").innerHTML = (d.logs || []).map((l) => `<div class="audit-row"><b>${l.action}</b> (${l.user} @ ${l.ip})<br><span class="muted">${new Date(l.ts * 1000).toLocaleString("id-ID")} ${l.detail ? "— " + l.detail : ""}</span></div>`).join("");
   }
   $("btn-refresh-audit").onclick = loadAudit;
+
+  // GOOGLE SEARCH CONSOLE CONTROL CENTER
+  let gscTrendChart = null;
+  let gscActiveSite = "";
+
+  function gscEsc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  async function loadGscConfig() {
+    if (!$("gsc-conn-badge")) return;
+    try {
+      const c = await api("/api/cpanel/gsc/config");
+      const badge = $("gsc-conn-badge");
+      if (c.configured) {
+        badge.textContent = c.has_service_account ? "Service Account Aktif" : "OAuth2 Token Aktif";
+        badge.style.background = "rgba(16,185,129,0.2)";
+        badge.style.color = "#34d399";
+      } else {
+        badge.textContent = "Belum Terhubung";
+        badge.style.background = "";
+        badge.style.color = "";
+      }
+      if (c.client_email) {
+        $("gsc-sa-email-info").classList.remove("hidden");
+        $("gsc-sa-email-info").innerHTML = `Service Account Email (tambahkan ke GSC sebagai Owner/Full): <code>${gscEsc(c.client_email)}</code>`;
+      } else {
+        $("gsc-sa-email-info").classList.add("hidden");
+      }
+      if (c.default_site) {
+        $("gsc-default-site").value = c.default_site;
+        if (!gscActiveSite) gscActiveSite = c.default_site;
+      }
+      if (c.configured) {
+        loadGscSites();
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  async function loadGscSites() {
+    const bar = $("gsc-sites-bar");
+    bar.innerHTML = `<span class="muted small-text">Memuat properties...</span>`;
+    try {
+      const d = await api("/api/cpanel/gsc/sites");
+      const sites = d.sites || [];
+      if (!sites.length) {
+        bar.innerHTML = `<span class="muted small-text">Belum ada property yang bisa diakses Service Account ini.</span>`;
+        return;
+      }
+      if (!gscActiveSite || !sites.some((s) => s.siteUrl === gscActiveSite)) {
+        gscActiveSite = sites[0].siteUrl;
+      }
+      bar.innerHTML = sites.map((s) => {
+        const active = s.siteUrl === gscActiveSite ? "primary" : "";
+        const perm = s.permissionLevel || "";
+        return `<button class="btn small ${active}" onclick="window.__gscPickSite('${gscEsc(s.siteUrl)}')">${gscEsc(s.siteUrl)} <span class="muted">(${gscEsc(perm)})</span></button>`;
+      }).join("");
+      loadGscAnalytics();
+      loadGscSitemaps();
+      if ($("gsc-inspect-url") && !$("gsc-inspect-url").value.trim() && gscActiveSite.startsWith("http")) {
+        $("gsc-inspect-url").value = gscActiveSite;
+      } else if ($("gsc-inspect-url") && !$("gsc-inspect-url").value.trim() && gscActiveSite.startsWith("sc-domain:")) {
+        $("gsc-inspect-url").value = "https://" + gscActiveSite.replace("sc-domain:", "") + "/";
+      }
+      if ($("gsc-sitemap-url") && !$("gsc-sitemap-url").value.trim()) {
+        const base = gscActiveSite.startsWith("sc-domain:") ? "https://" + gscActiveSite.replace("sc-domain:", "") : gscActiveSite.replace(/\/$/, "");
+        $("gsc-sitemap-url").value = base + "/sitemap.xml";
+      }
+    } catch (e) {
+      bar.innerHTML = `<span class="muted small-text" style="color:#f87171">${gscEsc(e.message)}</span>`;
+    }
+  }
+
+  window.__gscPickSite = (site) => {
+    gscActiveSite = site;
+    $("gsc-default-site").value = site;
+    loadGscSites();
+  };
+
+  async function loadGscAnalytics() {
+    if (!gscActiveSite) return;
+    const dim = $("gsc-dim").value;
+    const tbody = $("gsc-analytics-tbody");
+    $("gsc-col-key").textContent = dim.toUpperCase();
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">Memuat data analitik...</td></tr>`;
+    try {
+      const r = await api("/api/cpanel/gsc/analytics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          site_url: gscActiveSite,
+          days: Number($("gsc-days").value),
+          dimension: dim,
+          search_type: $("gsc-type").value,
+          query_filter: $("gsc-filter").value.trim(),
+          row_limit: dim === "date" ? 90 : 30,
+        }),
+      });
+      $("gsc-kpi-clicks").textContent = r.summary.clicks;
+      $("gsc-kpi-imp").textContent = r.summary.impressions;
+      $("gsc-kpi-ctr").textContent = r.summary.ctr + "%";
+      $("gsc-kpi-pos").textContent = r.summary.position;
+      $("gsc-kpi-range").textContent = `${r.start_date} s/d ${r.end_date}`;
+      const rows = r.rows || [];
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="muted">Belum ada data pencarian pada rentang waktu ini.</td></tr>`;
+        $("gsc-chart-wrap").classList.add("hidden");
+        return;
+      }
+      tbody.innerHTML = rows.map((row) => {
+        const key = (row.keys || [])[0] || "-";
+        const ctr = ((row.ctr || 0) * 100).toFixed(2) + "%";
+        const pos = Number(row.position || 0).toFixed(1);
+        return `<tr><td>${gscEsc(key)}</td><td><b>${row.clicks ?? 0}</b></td><td>${row.impressions ?? 0}</td><td>${ctr}</td><td>${pos}</td></tr>`;
+      }).join("");
+
+      if (dim === "date" && typeof Chart !== "undefined") {
+        $("gsc-chart-wrap").classList.remove("hidden");
+        const ctx = $("gsc-trend-chart").getContext("2d");
+        if (gscTrendChart) gscTrendChart.destroy();
+        gscTrendChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: rows.map((x) => (x.keys || [])[0]),
+            datasets: [
+              { label: "Klik", data: rows.map((x) => x.clicks || 0), borderColor: "#ff6c2c", tension: 0.3, yAxisID: "y" },
+              { label: "Impresi", data: rows.map((x) => x.impressions || 0), borderColor: "#38bdf8", tension: 0.3, yAxisID: "y1" },
+            ],
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+              y: { beginAtZero: true, position: "left" },
+              y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false } },
+            },
+          },
+        });
+      } else {
+        $("gsc-chart-wrap").classList.add("hidden");
+      }
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="5" style="color:#f87171">${gscEsc(e.message)}</td></tr>`;
+    }
+  }
+
+  async function loadGscSitemaps() {
+    if (!gscActiveSite) return;
+    const tbody = $("gsc-sitemaps-tbody");
+    tbody.innerHTML = `<tr><td colspan="4" class="muted">Memuat sitemaps...</td></tr>`;
+    try {
+      const r = await api(`/api/cpanel/gsc/sitemaps?site=${encodeURIComponent(gscActiveSite)}`);
+      const list = r.sitemaps || [];
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">Belum ada sitemap terdaftar.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map((s) => {
+        const p = s.path || "";
+        const last = s.lastDownloaded ? s.lastDownloaded.replace("T", " ").slice(0, 16) : (s.lastSubmitted ? s.lastSubmitted.slice(0, 10) : "-");
+        const err = Number(s.errors || 0);
+        const warn = Number(s.warnings || 0);
+        return `<tr>
+          <td class="small-text">${gscEsc(p)}</td>
+          <td class="small-text">${gscEsc(last)}</td>
+          <td class="small-text"><span style="color:${err ? "#f87171" : "#34d399"}">${err}</span> / <span style="color:${warn ? "#fbbf24" : "#94a3b8"}">${warn}</span></td>
+          <td><button class="btn small" onclick="window.__gscResubmitSitemap('${gscEsc(p)}')">↻</button> <button class="btn danger small" onclick="window.__gscDelSitemap('${gscEsc(p)}')">Hapus</button></td>
+        </tr>`;
+      }).join("");
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="4" style="color:#f87171">${gscEsc(e.message)}</td></tr>`;
+    }
+  }
+
+  window.__gscResubmitSitemap = async (feed) => {
+    try {
+      await api("/api/cpanel/gsc/sitemaps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site_url: gscActiveSite, feedpath: feed }) });
+      toast("Sitemap dikirim ulang ke Google!");
+      loadGscSitemaps();
+    } catch (e) { toast(e.message); }
+  };
+
+  window.__gscDelSitemap = async (feed) => {
+    try {
+      await api(`/api/cpanel/gsc/sitemaps?site=${encodeURIComponent(gscActiveSite)}&feedpath=${encodeURIComponent(feed)}`, { method: "DELETE" });
+      toast("Sitemap dihapus");
+      loadGscSitemaps();
+    } catch (e) { toast(e.message); }
+  };
+
+  if ($("btn-gsc-save")) {
+    $("btn-gsc-save").onclick = async () => {
+      try {
+        const r = await api("/api/cpanel/gsc/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            service_account_json: $("gsc-sa-json").value.trim(),
+            access_token: $("gsc-access-token").value.trim(),
+            default_site: $("gsc-default-site").value.trim(),
+          }),
+        });
+        $("gsc-sa-json").value = "";
+        $("gsc-access-token").value = "";
+        if (r.default_site) gscActiveSite = r.default_site;
+        toast("Konfigurasi Google Search Console disimpan!");
+        loadGscConfig();
+      } catch (e) { toast(e.message); }
+    };
+  }
+  if ($("btn-gsc-clear")) {
+    $("btn-gsc-clear").onclick = async () => {
+      await api("/api/cpanel/gsc/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear_credentials: true }) });
+      gscActiveSite = "";
+      $("gsc-sites-bar").innerHTML = "";
+      toast("Kredensial GSC dibersihkan");
+      loadGscConfig();
+    };
+  }
+  if ($("btn-gsc-sites")) $("btn-gsc-sites").onclick = loadGscSites;
+  if ($("btn-gsc-site-add")) {
+    $("btn-gsc-site-add").onclick = async () => {
+      const s = $("gsc-new-site").value.trim();
+      if (!s) return toast("Isi URL/domain property dulu");
+      try {
+        await api("/api/cpanel/gsc/sites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site_url: s }) });
+        $("gsc-new-site").value = "";
+        gscActiveSite = s;
+        toast("Property ditambahkan ke GSC!");
+        loadGscSites();
+      } catch (e) { toast(e.message); }
+    };
+  }
+  if ($("btn-gsc-analytics")) $("btn-gsc-analytics").onclick = loadGscAnalytics;
+  if ($("btn-gsc-sitemaps-load")) $("btn-gsc-sitemaps-load").onclick = loadGscSitemaps;
+  if ($("btn-gsc-sitemap-submit")) {
+    $("btn-gsc-sitemap-submit").onclick = async () => {
+      const feed = $("gsc-sitemap-url").value.trim();
+      if (!gscActiveSite || !feed) return toast("Pilih property & isi URL sitemap");
+      window.__gscResubmitSitemap(feed);
+    };
+  }
+  if ($("btn-gsc-inspect")) {
+    $("btn-gsc-inspect").onclick = async () => {
+      const u = $("gsc-inspect-url").value.trim();
+      if (!gscActiveSite || !u) return toast("Pilih property & isi URL inspeksi");
+      const box = $("gsc-inspect-result");
+      box.innerHTML = `<span class="muted">Menginspeksi ${gscEsc(u)}...</span>`;
+      try {
+        const res = await api("/api/cpanel/gsc/inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ site_url: gscActiveSite, inspection_url: u }),
+        });
+        const d = res.result;
+        const okColor = d.verdict === "PASS" ? "#34d399" : (d.verdict === "NEUTRAL" ? "#fbbf24" : "#f87171");
+        box.innerHTML = `
+          <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+            <div style="margin-bottom:6px"><b style="color:${okColor}">${gscEsc(d.verdict)}</b> — ${gscEsc(d.coverage_state)}</div>
+            <div class="spec-row"><span>Robots.txt</span><span>${gscEsc(d.robots_txt_state)}</span></div>
+            <div class="spec-row"><span>Indexing</span><span>${gscEsc(d.indexing_state)}</span></div>
+            <div class="spec-row"><span>Page Fetch</span><span>${gscEsc(d.page_fetch_state)}</span></div>
+            <div class="spec-row"><span>Last Crawl</span><span>${gscEsc(d.last_crawl_time)}</span></div>
+            <div class="spec-row"><span>Crawled As</span><span>${gscEsc(d.crawled_as)}</span></div>
+            <div class="spec-row"><span>Google Canonical</span><span>${gscEsc(d.google_canonical)}</span></div>
+            <div class="spec-row"><span>Mobile / Rich</span><span>${gscEsc(d.mobile_verdict)} / ${gscEsc(d.rich_verdict)}</span></div>
+          </div>`;
+      } catch (e) {
+        box.innerHTML = `<span style="color:#f87171">${gscEsc(e.message)}</span>`;
+      }
+    };
+  }
+  if ($("btn-gsc-batch")) {
+    $("btn-gsc-batch").onclick = async () => {
+      const urls = $("gsc-batch-urls").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (!gscActiveSite || !urls.length) return toast("Pilih property & masukkan minimal 1 URL");
+      const tbody = $("gsc-batch-tbody");
+      tbody.innerHTML = `<tr><td colspan="3" class="muted">Menginspeksi ${Math.min(urls.length, 10)} URL...</td></tr>`;
+      try {
+        const res = await api("/api/cpanel/gsc/batch-inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ site_url: gscActiveSite, urls }),
+        });
+        tbody.innerHTML = (res.results || []).map((d) => {
+          const c = d.verdict === "PASS" ? "#34d399" : (d.verdict === "ERROR" ? "#f87171" : "#fbbf24");
+          return `<tr><td class="small-text">${gscEsc(d.url)}</td><td><b style="color:${c}">${gscEsc(d.verdict)}</b></td><td class="small-text">${gscEsc(d.coverage_state)}</td></tr>`;
+        }).join("");
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="3" style="color:#f87171">${gscEsc(e.message)}</td></tr>`;
+      }
+    };
+  }
 
   async function initApp() {
     const savedFont = localStorage.getItem("cp_term_font"); if (savedFont) $("term-font-size").value = savedFont;

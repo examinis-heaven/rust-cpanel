@@ -222,6 +222,10 @@
                     <svg class="ico-lg" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
                     <span>Cloudflare DNS &amp; Nginx</span>
                   </button>
+                  <button class="tool-card" data-go="gsc">
+                    <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><polyline points="8 13 10.5 10 12.5 12 15 8.5"/></svg>
+                    <span>Google Search Console</span>
+                  </button>
                 </div>
               </div>
 
@@ -743,6 +747,139 @@
               <textarea id="nginx-site-content" rows="8"></textarea>
               <label class="checkbox-inline"><input type="checkbox" id="nginx-site-enable" checked /> Aktifkan site</label>
               <button id="btn-nginx-save" class="btn primary">Simpan Config Nginx</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: GOOGLE SEARCH CONSOLE (All-in-One SEO Control Center) -->
+        <section id="tab-gsc" class="tab-panel">
+          <div class="mod-header">
+            <div class="mod-header-title">
+              <svg class="ico-lg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><polyline points="8 13 10.5 10 12.5 12 15 8.5"/></svg>
+              <div>
+                <h2>Google Search Console Control Center</h2>
+                <p class="muted">Pantau performa pencarian, analitik klik/impresi, kelola sitemaps, inspeksi URL &amp; batch audit langsung dari panel.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Credentials & Setup Card -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <h3 style="margin:0;border:none;padding:0">1. Koneksi Google Search Console API</h3>
+              <span id="gsc-conn-badge" class="badge">Belum Terhubung</span>
+            </div>
+            <p class="muted small-text" style="margin-top:0">
+              <b>Rekomendasi (Zero-Expiry):</b> Buat <i>Service Account</i> di Google Cloud → aktifkan <b>Google Search Console API</b> → unduh file JSON → tempel isinya di bawah. Lalu tambahkan <code>client_email</code> Service Account tersebut sebagai <b>Owner / Full User</b> di properti Search Console Anda. (Alternatif: tempel OAuth2 Access Token sementara.)
+            </p>
+            <div class="form-stack">
+              <label class="small-text">Service Account JSON (disimpan aman di server, RS256 auto-refresh token)
+                <textarea id="gsc-sa-json" rows="4" placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'></textarea>
+              </label>
+              <div class="toolbar-row" style="margin:0">
+                <input type="password" id="gsc-access-token" placeholder="Atau OAuth2 Access Token (opsional)" />
+                <input type="text" id="gsc-default-site" placeholder="Default Site (mis. sc-domain:danuseptiadi.my.id)" />
+                <button id="btn-gsc-save" class="btn primary">Simpan</button>
+                <button id="btn-gsc-sites" class="btn blue">🔄 Muat Properties</button>
+                <button id="btn-gsc-clear" class="btn danger small">Reset</button>
+              </div>
+              <div id="gsc-sa-email-info" class="muted small-text hidden"></div>
+            </div>
+          </div>
+
+          <!-- Properties Bar -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <h3 style="margin:0;border:none;padding:0">2. Verified Properties (Sites)</h3>
+              <div class="toolbar-row" style="margin:0">
+                <input type="text" id="gsc-new-site" placeholder="sc-domain:domain.com atau https://domain.com/" style="min-width:240px" />
+                <button id="btn-gsc-site-add" class="btn primary small">+ Tambah Site</button>
+              </div>
+            </div>
+            <div id="gsc-sites-bar" class="panel-actions" style="margin:4px 0"></div>
+          </div>
+
+          <!-- KPI Summary -->
+          <div class="grid cards-4" id="gsc-kpis" style="margin-bottom:14px">
+            <div class="card"><div class="kpi-sub">Total Klik</div><div class="kpi-val" id="gsc-kpi-clicks">—</div><div class="kpi-sub" id="gsc-kpi-range">Pilih property</div></div>
+            <div class="card"><div class="kpi-sub">Total Impresi</div><div class="kpi-val" id="gsc-kpi-imp">—</div><div class="kpi-sub">Tampil di Google</div></div>
+            <div class="card"><div class="kpi-sub">Rata-rata CTR</div><div class="kpi-val" id="gsc-kpi-ctr">—</div><div class="kpi-sub">Click-Through Rate</div></div>
+            <div class="card"><div class="kpi-sub">Rata-rata Posisi</div><div class="kpi-val" id="gsc-kpi-pos">—</div><div class="kpi-sub">Peringkat SERP</div></div>
+          </div>
+
+          <!-- Search Analytics -->
+          <div class="card">
+            <h3>3. Search Analytics &amp; Performa Kata Kunci</h3>
+            <div class="toolbar-row">
+              <select id="gsc-days">
+                <option value="7">7 Hari Terakhir</option>
+                <option value="28" selected>28 Hari Terakhir</option>
+                <option value="90">90 Hari Terakhir</option>
+                <option value="180">6 Bulan Terakhir</option>
+              </select>
+              <select id="gsc-dim">
+                <option value="query" selected>Dimensi: Keyword (Query)</option>
+                <option value="page">Dimensi: Halaman (Page)</option>
+                <option value="date">Dimensi: Tren Harian (Date)</option>
+                <option value="country">Dimensi: Negara (Country)</option>
+                <option value="device">Dimensi: Perangkat (Device)</option>
+              </select>
+              <select id="gsc-type">
+                <option value="web" selected>Tipe: Web</option>
+                <option value="image">Tipe: Image</option>
+                <option value="video">Tipe: Video</option>
+                <option value="news">Tipe: News</option>
+              </select>
+              <input type="text" id="gsc-filter" placeholder="Filter keyword (opsional)..." />
+              <button id="btn-gsc-analytics" class="btn primary">📊 Muat Analitik</button>
+            </div>
+            <div id="gsc-chart-wrap" class="hidden" style="height:240px;margin:10px 0">
+              <canvas id="gsc-trend-chart"></canvas>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th id="gsc-col-key">Query / Item</th><th>Klik</th><th>Impresi</th><th>CTR</th><th>Posisi</th></tr></thead>
+                <tbody id="gsc-analytics-tbody"><tr><td colspan="5" class="muted">Pilih property lalu klik Muat Analitik.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid cards-2">
+            <!-- URL Inspection -->
+            <div class="card">
+              <h3>4. URL Inspection (Single &amp; Batch)</h3>
+              <div class="toolbar-row">
+                <input type="text" id="gsc-inspect-url" placeholder="https://danuseptiadi.my.id/" />
+                <button id="btn-gsc-inspect" class="btn primary">🔎 Inspeksi</button>
+              </div>
+              <div id="gsc-inspect-result" class="muted small-text" style="margin-bottom:12px">Masukkan URL untuk melihat status indeks, crawl terakhir, canonical, robots.txt, mobile usability &amp; rich results.</div>
+              <hr class="sep" />
+              <label class="small-text"><b>Batch Inspect (maks 10 URL, 1 per baris)</b>
+                <textarea id="gsc-batch-urls" rows="3" placeholder="https://danuseptiadi.my.id/&#10;https://is-fast.my.id/"></textarea>
+              </label>
+              <button id="btn-gsc-batch" class="btn blue small" style="margin-top:6px">⚡ Inspeksi Batch</button>
+              <div class="table-wrap" style="margin-top:8px">
+                <table class="data-table">
+                  <thead><tr><th>URL</th><th>Verdict</th><th>Status Coverage</th></tr></thead>
+                  <tbody id="gsc-batch-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Sitemaps Manager -->
+            <div class="card">
+              <h3>5. Sitemaps Manager</h3>
+              <div class="toolbar-row">
+                <input type="text" id="gsc-sitemap-url" placeholder="https://danuseptiadi.my.id/sitemap.xml" />
+                <button id="btn-gsc-sitemap-submit" class="btn primary">+ Submit Sitemap</button>
+                <button id="btn-gsc-sitemaps-load" class="btn small">🔄 Refresh</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>Sitemap</th><th>Terakhir Baca</th><th>Err/Warn</th><th>Aksi</th></tr></thead>
+                  <tbody id="gsc-sitemaps-tbody"><tr><td colspan="4" class="muted">Belum dimuat.</td></tr></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
@@ -1479,6 +1616,6 @@
   <script src="/static/js/chart.umd.min.js"></script>
   <script src="/static/js/xterm.min.js"></script>
   <script src="/static/js/xterm-addon-fit.min.js"></script>
-  <script src="/static/js/app.js?v=20261216d"></script>
+  <script src="/static/js/app.js?v=20261222a"></script>
 </body>
 </html>

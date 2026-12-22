@@ -48,6 +48,16 @@ pub struct CloudflareConfig {
     pub tunnel_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GscConfig {
+    #[serde(default)]
+    pub service_account_json: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub default_site: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PanelConfig {
     pub host: String,
@@ -64,6 +74,8 @@ pub struct PanelConfig {
     pub smtp: SmtpConfig,
     #[serde(default)]
     pub cloudflare: CloudflareConfig,
+    #[serde(default)]
+    pub gsc: GscConfig,
 }
 
 impl Default for PanelConfig {
@@ -123,6 +135,7 @@ impl Default for PanelConfig {
                 ..Default::default()
             },
             cloudflare: CloudflareConfig::default(),
+            gsc: GscConfig::default(),
         }
     }
 }
