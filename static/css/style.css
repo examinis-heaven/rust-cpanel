@@ -904,3 +904,39 @@ input[type="checkbox"] {
   margin-top: 6px;
 }
 
+/* Professional UI Polish & Anti-Misclick Guardrails (v0.0.2) */
+.btn.danger {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+  box-shadow: none;
+}
+.btn.danger:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #ffffff;
+}
+.btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid rgba(56, 189, 248, 0.7);
+  outline-offset: 2px;
+}
+.toolbar-row {
+  gap: 8px;
+  align-items: center;
+}
+.toolbar-row .btn.danger,
+.panel-actions .btn.danger {
+  margin-left: auto;
+}
+.side-footer .btn.danger {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.32);
+  color: #fca5a5;
+}
+.data-table td .btn + .btn {
+  margin-left: 6px;
+}
+.card h3 {
+  letter-spacing: -0.01em;
+}
+

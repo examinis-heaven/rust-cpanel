@@ -148,7 +148,19 @@
     };
   }
   async function doLogout() { try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {} location.reload(); }
-  $("btn-logout").onclick = doLogout; $("btn-logout-mobile").onclick = doLogout;
+  function confirmAction(title, msg, confirmLabel, onConfirm) {
+    showModal(
+      title,
+      `<div class="tut-note" style="margin:0;color:#fecaca;background:rgba(239,68,68,0.1);border-color:rgba(239,68,68,0.35)">${msg}</div>`,
+      [
+        { label: "Batal", cls: "btn", onClick: closeModal },
+        { label: confirmLabel || "Ya, Lanjutkan", cls: "btn danger", onClick: async () => { closeModal(); await onConfirm(); } },
+      ]
+    );
+  }
+  const safeLogout = () => confirmAction("Konfirmasi Keluar", "Anda akan keluar dari sesi <b>Rust cPanel</b> dan harus login kembali.", "Ya, Keluar", doLogout);
+  $("btn-logout").onclick = safeLogout;
+  if ($("btn-logout-mobile")) $("btn-logout-mobile").onclick = safeLogout;
 
   function switchTab(tab, updateHash = true) {
     if (tab === "files") { window.open("/filemanager", "_blank", "noopener"); return; }
@@ -1025,11 +1037,19 @@
     toast(`Zone aktif: ${name}`);
     $("btn-cf-load").click();
   };
-  if ($("btn-cf-purge")) $("btn-cf-purge").onclick = async () => {
-    try {
-      const r = await api("/api/cpanel/cloudflare/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zone_id: $("cf-zone").value.trim() }) });
-      toast(r.message || "Cache dibersihkan!");
-    } catch (e) { toast(e.message); }
+  if ($("btn-cf-purge")) $("btn-cf-purge").onclick = () => {
+    const zid = $("cf-zone").value.trim() || "(default zone)";
+    confirmAction(
+      "Konfirmasi Purge Everything Cache",
+      `Seluruh cache Cloudflare untuk zone <code>${zid}</code> akan dihapus. Beban ke server asal akan naik sementara saat cache dibangun ulang.`,
+      "Ya, Purge Semua",
+      async () => {
+        try {
+          const r = await api("/api/cpanel/cloudflare/purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zone_id: $("cf-zone").value.trim() }) });
+          toast(r.message || "Cache dibersihkan!");
+        } catch (e) { toast(e.message); }
+      }
+    );
   };
   if ($("btn-cf-purge-url")) $("btn-cf-purge-url").onclick = async () => {
     const u = $("cf-purge-url")?.value.trim();
@@ -1359,12 +1379,19 @@
     } catch (e) { toast(e.message); }
   };
 
-  window.__gscDelSitemap = async (feed) => {
-    try {
-      await api(`/api/cpanel/gsc/sitemaps?site=${encodeURIComponent(gscActiveSite)}&feedpath=${encodeURIComponent(feed)}`, { method: "DELETE" });
-      toast("Sitemap dihapus");
-      loadGscSitemaps();
-    } catch (e) { toast(e.message); }
+  window.__gscDelSitemap = (feed) => {
+    confirmAction(
+      "Hapus Sitemap dari GSC?",
+      `Sitemap <code>${gscEsc(feed)}</code> akan dihapus dari properti <b>${gscEsc(gscActiveSite)}</b> di Google Search Console.`,
+      "Ya, Hapus Sitemap",
+      async () => {
+        try {
+          await api(`/api/cpanel/gsc/sitemaps?site=${encodeURIComponent(gscActiveSite)}&feedpath=${encodeURIComponent(feed)}`, { method: "DELETE" });
+          toast("Sitemap dihapus");
+          loadGscSitemaps();
+        } catch (e) { toast(e.message); }
+      }
+    );
   };
 
   if ($("btn-gsc-oauth-save")) {
@@ -1424,12 +1451,21 @@
     };
   }
   if ($("btn-gsc-clear")) {
-    $("btn-gsc-clear").onclick = async () => {
-      await api("/api/cpanel/gsc/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear_credentials: true }) });
-      gscActiveSite = "";
-      $("gsc-sites-bar").innerHTML = "";
-      toast("Kredensial GSC dibersihkan");
-      loadGscConfig();
+    $("btn-gsc-clear").onclick = () => {
+      confirmAction(
+        "Reset Kredensial Google Search Console?",
+        "Semua <b>OAuth2 Client ID, Client Secret, Refresh Token, Service Account JSON,</b> dan <b>Access Token</b> tersimpan akan dihapus. Anda harus menghubungkan ulang akun Google setelah reset.",
+        "Ya, Reset Semua",
+        async () => {
+          await api("/api/cpanel/gsc/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear_credentials: true }) });
+          gscActiveSite = "";
+          $("gsc-sites-bar").innerHTML = "";
+          if ($("gsc-oauth-cid")) $("gsc-oauth-cid").value = "";
+          if ($("gsc-oauth-csec")) $("gsc-oauth-csec").value = "";
+          toast("Kredensial GSC dibersihkan");
+          loadGscConfig();
+        }
+      );
     };
   }
   if ($("btn-gsc-sites")) $("btn-gsc-sites").onclick = loadGscSites;

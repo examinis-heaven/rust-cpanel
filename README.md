@@ -7,7 +7,7 @@
 ![Rust](https://img.shields.io/badge/Backend-100%25%20Pure%20Rust-orange?logo=rust)
 ![Axum](https://img.shields.io/badge/Framework-Axum%200.7%20%2B%20Tokio-blue)
 ![Security](https://img.shields.io/badge/CVE-0%20Known%20(osv--scanner%20%2F%20trivy)-brightgreen)
-![Release](https://img.shields.io/badge/Release-v0.0.1-informational)
+![Release](https://img.shields.io/badge/Release-v0.0.2-informational)
 ![License](https://img.shields.io/badge/License-GNU%20AGPLv3-red)
 
 **[English](#english)** · **[Bahasa Indonesia](#bahasa-indonesia)** · **[Screenshots](#screenshots--preview-web)** · **[Quick Install](#quick-install)** · **[FAQ](#faq-english)**
