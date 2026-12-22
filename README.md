@@ -11,6 +11,21 @@ Sangat ringan (~10–20 MB RAM), responsif, dan mampu berjalan mulus di **VPS Li
 
 ---
 
+## 📸 Preview Web (Screenshots)
+
+### Dashboard Utama (`#tools` — Thin Glassmorphism Dark UI)
+![Rust cPanel Tools Dashboard](docs/screenshots/01-dashboard-tools.png)
+
+| Real-Time Monitoring (`#monitor`) | Cloudflare Control Center (`#dns`) |
+| :---: | :---: |
+| ![Real-Time System Monitoring](docs/screenshots/02-realtime-monitoring.png) | ![Cloudflare Control Center](docs/screenshots/03-cloudflare-control-center.png) |
+
+| Google Search Console Control Center (`#gsc`) | Modal Tutorial Interaktif (Tombol Info `i`) |
+| :---: | :---: |
+| ![Google Search Console Control Center](docs/screenshots/05-gsc-control-center.png) | ![Interactive Step-by-Step Tutorial Modal](docs/screenshots/04-tutorial-modal.png) |
+
+---
+
 ## Fitur Utama
 
 ### 1. Standalone Online File Manager (`/filemanager`)
