@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod cicd;
 pub mod domains;
 pub mod files;
 pub mod gsc;
@@ -18,6 +19,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(pages::router())
         .merge(auth::router())
+        .merge(cicd::router())
         .merge(system::router())
         .merge(terminal::router())
         .merge(files::router())

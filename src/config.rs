@@ -64,6 +64,37 @@ pub struct GscConfig {
     pub default_site: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CiCdSite {
+    pub id: String,
+    pub domain: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default = "default_branch")]
+    pub branch: String,
+    pub target_dir: String,
+    #[serde(default)]
+    pub secret: String,
+    #[serde(default = "default_true")]
+    pub purge_cf: bool,
+    #[serde(default)]
+    pub last_deploy_at: u64,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_commit: String,
+    #[serde(default)]
+    pub last_message: String,
+}
+
+fn default_branch() -> String {
+    "main".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PanelConfig {
     pub host: String,
@@ -82,6 +113,8 @@ pub struct PanelConfig {
     pub cloudflare: CloudflareConfig,
     #[serde(default)]
     pub gsc: GscConfig,
+    #[serde(default)]
+    pub cicd_sites: Vec<CiCdSite>,
 }
 
 impl Default for PanelConfig {
@@ -142,6 +175,7 @@ impl Default for PanelConfig {
             },
             cloudflare: CloudflareConfig::default(),
             gsc: GscConfig::default(),
+            cicd_sites: Vec::new(),
         }
     }
 }
